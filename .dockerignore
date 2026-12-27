@@ -1,0 +1,12 @@
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!crates/**
+!web
+!web/**
+**/target
+**/node_modules
+**/dist
+**/.env*
+**/.npmrc

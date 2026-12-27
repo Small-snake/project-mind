@@ -1,0 +1,214 @@
+mod mcp;
+mod output;
+
+use anyhow::{Context, Result, ensure};
+use clap::{Parser, Subcommand};
+use output::{Matches, Record, Reply, Version};
+use reqwest::{Client, Url, redirect::Policy};
+use serde::{Deserialize, Serialize};
+use std::{env, fs, io::Write, time::Duration};
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Query ProjectMind from the bound repository directory"
+)]
+struct Cli {
+    /// Emit the API response with source links as JSON
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+#[derive(Subcommand)]
+enum Command {
+    /// Create a binding in this directory without storing a token
+    Init {
+        #[arg(long)]
+        server: String,
+        #[arg(long)]
+        project: Uuid,
+    },
+    /// Search current and pending rules and original records
+    Search {
+        #[arg(default_value = "")]
+        q: String,
+    },
+    /// Append a verbatim record
+    Add {
+        #[arg(required_unless_present = "stdin", conflicts_with = "stdin")]
+        text: Option<String>,
+        /// Read UTF-8 text from stdin, including any final newline
+        #[arg(long)]
+        stdin: bool,
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// Read one original record
+    Source { id: Uuid },
+    /// Read all versions for an exact rule title
+    History { title: String },
+    /// Serve MCP via stdio (read-only by default)
+    Mcp {
+        #[arg(long)]
+        allow_add: bool,
+    },
+}
+
+const CONFIG: &str = ".projectmind/config.toml";
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    server: String,
+    project: Uuid,
+}
+
+fn origin(server: &str) -> Result<String> {
+    let url = Url::parse(server).context("Expected a ProjectMind server URL")?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    ensure!(
+        (url.scheme() == "https" || (url.scheme() == "http" && local))
+            && url.has_host()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "Use an HTTPS server origin without credentials or path (HTTP allowed on localhost)"
+    );
+    Ok(url.origin().ascii_serialization())
+}
+
+impl Binding {
+    fn init(server: String, project: Uuid) -> Result<()> {
+        let binding = Self {
+            server: origin(&server)?,
+            project,
+        };
+        fs::create_dir_all(".projectmind")?;
+        ensure!(
+            !fs::symlink_metadata(".projectmind")?.is_symlink(),
+            "Refusing to bind through a symlink"
+        );
+        fs::File::create_new(CONFIG)
+            .context("Cannot create .projectmind/config.toml (already bound?)")?
+            .write_all(toml::to_string(&binding)?.as_bytes())?;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct Api {
+    http: Client,
+    base: String,
+    web: String,
+    token: String,
+}
+
+impl Api {
+    fn load() -> Result<Self> {
+        let directory = fs::symlink_metadata(".projectmind")
+            .context("Run pmind init in this directory first")?;
+        let file = fs::symlink_metadata(CONFIG).context("Missing .projectmind/config.toml")?;
+        ensure!(
+            directory.is_dir() && file.is_file(),
+            "Expected regular binding files. Refusing a symlink"
+        );
+        let config = fs::read_to_string(CONFIG)?;
+        let binding: Binding = toml::from_str(&config)
+            .map_err(|_| anyhow::anyhow!("Invalid .projectmind/config.toml"))?;
+        // Construct the destination from the trusted environment, never from the repository.
+        let trusted = origin(
+            &env::var("PMIND_SERVER").context("Set PMIND_SERVER to the trusted server origin")?,
+        )?;
+        ensure!(
+            origin(&binding.server)? == trusted,
+            "Repository server does not match PMIND_SERVER"
+        );
+        let token =
+            env::var("PMIND_TOKEN").context("Set PMIND_TOKEN to a single-project agent token")?;
+        ensure!(!token.trim().is_empty(), "Empty PMIND_TOKEN");
+        let http = Client::builder()
+            .timeout(Duration::from_secs(20))
+            .redirect(Policy::none())
+            .build()?;
+        Ok(Self {
+            http,
+            base: format!("{trusted}/api/projects/{}", binding.project),
+            web: format!("{trusted}/#/projects/{}/records", binding.project),
+            token,
+        })
+    }
+    async fn execute(&self, action: Command) -> Result<Reply> {
+        let base = &self.base;
+        let request = match &action {
+            Command::Search { q } => self.http.get(format!("{base}/search")).query(&[("q", q)]),
+            Command::History { title } => self
+                .http
+                .get(format!("{base}/versions"))
+                .query(&[("title", title)]),
+            Command::Source { id } => self.http.get(format!("{base}/records/{id}")),
+            Command::Add {
+                text,
+                source,
+                stdin,
+            } => {
+                let text = if *stdin {
+                    std::io::read_to_string(std::io::stdin())?
+                } else {
+                    text.clone().context("Missing original text")?
+                };
+                let mut data = serde_json::json!({"text":text});
+                if let Some(label) = source {
+                    data["source"] = label.clone().into();
+                }
+                self.http.post(format!("{base}/records")).json(&data)
+            }
+            _ => anyhow::bail!("Unsupported API operation"),
+        };
+        let response = request
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(reqwest::Error::without_url)?;
+        let status = response.status();
+        ensure!(
+            status.is_success(),
+            "ProjectMind HTTP {status}. Check project binding, token and permissions."
+        );
+        let mut reply = match action {
+            Command::Search { .. } => Reply::Search(response.json::<Matches>().await?),
+            Command::History { .. } => Reply::History(response.json::<Vec<Version>>().await?),
+            _ => Reply::Record(response.json::<Record>().await?),
+        };
+        reply.link_evidence(&self.web)?;
+        Ok(reply)
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Init { server, project } => Binding::init(server, project),
+        Command::Mcp { allow_add } => mcp::serve(Api::load()?, allow_add).await,
+        command => {
+            let result = Api::load()?.execute(command).await?;
+            if cli.json {
+                println!("{}", serde_json::to_string(&result)?);
+            } else {
+                // Escape terminal controls only for display. JSON retains the original text.
+                let mut stdout = std::io::stdout().lock();
+                for ch in result.to_string().chars() {
+                    if ch.is_control() && !matches!(ch, '\n' | '\t') {
+                        write!(stdout, "{}", ch.escape_default())?;
+                    } else {
+                        write!(stdout, "{ch}")?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}

@@ -1,0 +1,22 @@
+# ProjectMind v1 contract
+JSON, UTF-8. Prefix /api. Errors non-2xx {"error":"..."}. IDs opaque UUID strings. timestamps ISO 8601. GET lists return direct arrays. Mutations return objects. Bearer token via Authorization. Sessions store in sessionStorage. Password min 12.
+- GET /status -> {initialized:bool}
+- POST /setup {secret,username,password} (one time setup secret) or POST /login {username,password} -> {token:string}
+- POST /logout {} -> {}
+- GET /me -> {username,admin:bool,projects:[{id,name,role}]} role "maintainer","contributor","reader" or "none" (only admin can see name of non-member projects)
+- POST /users {username,password} admin provisions a user -> {}
+- POST /projects {name} admin -> {id,name,role}
+Below prefix /api/projects/{pid}. Session or single-project bearer token. Agent tokens only search, records GET, versions GET and optional records POST.
+- GET /members -> [{username,role}] maintainer
+- POST /members {username,role} role none to remove -> {} (admin may also self-join)
+- GET /tokens -> [{id,name,write:bool}] personal
+- POST /tokens {name,write:bool} -> {id,token}
+- DELETE /tokens/{id} -> {}
+- POST /records {text:string,source?:string} -> Record {id,text,source,author,created_at}. Source free label default "手动记录". Preserve text exactly.
+- GET /records/{id} -> Record
+- GET /search?q=... -> {records:Record[],versions:Version[]} more:boolean included for pagination. offset=N applies independently to both lists (page size 50), state=pending returns only pending versions. q optional literal keyword, empty most recent. Includes active and pending only. Search matches title, body or original.
+- Version {id,title,body,state,author,created_at,evidence:Record[]} state active|pending|superseded|rejected. Title is rule key within project.
+- GET /versions?title=... -> Version[] history incl superseded and rejected, exact title
+- POST /versions {title,body,record_ids:string[],publish:bool} -> Version. publish true maintainer only, new title only. Corrections same title as active submit pending then decide.
+- POST /versions/{id}/decision {action:"approve"|"reject"|"split",title?:string} -> {}. Split publishes under new title. maintainer.
+- Web hash #/projects/{pid}/records/{id} navigates directly to source with authorization.
