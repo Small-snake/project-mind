@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /src
 COPY web/package*.json ./
 RUN npm ci
@@ -7,11 +7,12 @@ COPY web/ ./
 RUN npm run build
 
 FROM rust:1-bookworm AS builder
+ARG TARGETARCH
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,id=projectmind-target-${TARGETARCH},sharing=locked,target=/src/target \
     cargo clean --release -p pmind-server -p pmind && \
     cargo build --locked --release --workspace && \
     cp target/release/pmind target/release/pmind-server /usr/local/bin/
