@@ -1,4 +1,4 @@
-use super::{Api, Command, Reply};
+use super::{Api, Command, Reply, Search};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -13,12 +13,6 @@ struct Mind {
     tool_router: ToolRouter<Self>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Search {
-    #[serde(default)]
-    q: String,
-}
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Source {
@@ -53,13 +47,13 @@ impl Mind {
     }
 
     #[tool(
-        description = "Search original records and active or pending rules by literal keyword. Omit q for recent results."
+        description = "Search original records and active or pending rules by keyword, hybrid or semantic mode. Omit q for recent results. Check search_mode and semantic_status for fallback. When more is true, increase offset by 50."
     )]
     async fn search(
         &self,
-        Parameters(Search { q }): Parameters<Search>,
+        Parameters(search): Parameters<Search>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        self.run(Command::Search { q }).await
+        self.run(Command::Search(search)).await
     }
 
     #[tool(description = "Fetch a verbatim original record by UUID.")]

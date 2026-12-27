@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use output::{Matches, Record, Reply, Version};
 use reqwest::{Client, Url, redirect::Policy};
+use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io::Write, time::Duration};
 use uuid::Uuid;
@@ -21,6 +22,31 @@ struct Cli {
     #[command(subcommand)]
     command: Command,
 }
+#[derive(Clone, Copy, clap::ValueEnum, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum SearchMode {
+    Keyword,
+    Hybrid,
+    Semantic,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    /// Omit the query for recent results
+    #[arg(default_value = "")]
+    #[serde(default)]
+    q: String,
+    /// Defaults to hybrid when configured, otherwise keyword
+    #[arg(long, value_enum)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<SearchMode>,
+    /// Skip this many results in each list (page size 50)
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<u32>,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Create a binding in this directory without storing a token
@@ -31,10 +57,7 @@ enum Command {
         project: Uuid,
     },
     /// Search current and pending rules and original records
-    Search {
-        #[arg(default_value = "")]
-        q: String,
-    },
+    Search(Search),
     /// Append a verbatim record
     Add {
         #[arg(required_unless_present = "stdin", conflicts_with = "stdin")]
@@ -143,7 +166,7 @@ impl Api {
     async fn execute(&self, action: Command) -> Result<Reply> {
         let base = &self.base;
         let request = match &action {
-            Command::Search { q } => self.http.get(format!("{base}/search")).query(&[("q", q)]),
+            Command::Search(search) => self.http.get(format!("{base}/search")).query(search),
             Command::History { title } => self
                 .http
                 .get(format!("{base}/versions"))
@@ -178,7 +201,11 @@ impl Api {
             "ProjectMind HTTP {status}. Check project binding, token and permissions."
         );
         let mut reply = match action {
-            Command::Search { .. } => Reply::Search(response.json::<Matches>().await?),
+            Command::Search(search) => {
+                let mut matches = response.json::<Matches>().await?;
+                matches.set_context(&search);
+                Reply::Search(matches)
+            }
             Command::History { .. } => Reply::History(response.json::<Vec<Version>>().await?),
             _ => Reply::Record(response.json::<Record>().await?),
         };

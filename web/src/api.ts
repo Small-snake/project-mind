@@ -33,10 +33,13 @@ export interface Version {
   created_at: string
   evidence: Source[]
 }
+export type SearchMode = 'hybrid' | 'keyword' | 'semantic'
 export interface Results {
   records: Source[]
   versions: Version[]
   more?: boolean
+  search_mode: SearchMode
+  semantic_status: 'disabled' | 'ready' | 'indexing' | 'unavailable'
 }
 export function projectPath(id: string) {
   return '/projects/' + encodeURIComponent(id)

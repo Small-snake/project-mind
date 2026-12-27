@@ -33,7 +33,7 @@ impl Scope {
         Ok(())
     }
 }
-async fn set_scope(tx: &mut Tx, pid: Uuid) -> Result<(), Error> {
+pub(crate) async fn set_scope(tx: &mut Tx, pid: Uuid) -> Result<(), Error> {
     sqlx::query("SELECT set_config('pmind.project',$1,true)")
         .bind(pid.to_string())
         .execute(&mut **tx)

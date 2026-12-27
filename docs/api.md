@@ -14,7 +14,7 @@ Below prefix /api/projects/{pid}. Session or single-project bearer token. Agent 
 - DELETE /tokens/{id} -> {}
 - POST /records {text:string,source?:string} -> Record {id,text,source,author,created_at}. Source free label default "手动记录". Preserve text exactly.
 - GET /records/{id} -> Record
-- GET /search?q=... -> {records:Record[],versions:Version[]} more:boolean included for pagination. offset=N applies independently to both lists (page size 50), state=pending returns only pending versions. q optional literal keyword, empty most recent. Includes active and pending only. Search matches title, body or original.
+- GET /search?q=... -> {records:Record[],versions:Version[]} more:boolean included for pagination. offset=N applies independently to both lists (page size 50), state=pending returns only pending versions. q optional, empty most recent. Optional mode=keyword|semantic|hybrid, see [search](search.md). Response adds search_mode (actual mode), semantic_status (disabled|indexing|ready|unavailable). Includes active and pending only. Search matches title, body or original.
 - Version {id,title,body,state,author,created_at,evidence:Record[]} state active|pending|superseded|rejected. Title is rule key within project.
 - GET /versions?title=... -> Version[] history incl superseded and rejected, exact title
 - POST /versions {title,body,record_ids:string[],publish:bool} -> Version. publish true maintainer only, new title only. Corrections same title as active submit pending then decide.

@@ -1,3 +1,4 @@
+use super::{Search, SearchMode};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Display, Formatter};
@@ -29,6 +30,58 @@ pub struct Version {
 pub struct Matches {
     records: Vec<Record>,
     versions: Vec<Version>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    semantic_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    more: Option<bool>,
+    #[serde(skip)]
+    fallback: bool,
+    #[serde(skip)]
+    next_offset: Option<u32>,
+}
+
+impl Matches {
+    pub fn set_context(&mut self, search: &Search) {
+        self.fallback = self.search_mode.as_deref() == Some("keyword")
+            && !search.q.trim().is_empty()
+            && match search.mode {
+                Some(SearchMode::Keyword) => false,
+                Some(_) => true,
+                None => self.semantic_status.as_deref() == Some("unavailable"),
+            };
+        if self.more == Some(true) {
+            self.next_offset = search.offset.unwrap_or_default().checked_add(50);
+        }
+    }
+
+    fn summary(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if let Some(mode) = &self.search_mode {
+            write!(f, "检索模式 {mode}")?;
+            if self.fallback {
+                write!(f, "（已回退到关键词检索）")?;
+            }
+            writeln!(f)?;
+        }
+        if let Some(status) = &self.semantic_status {
+            let detail = match status.as_str() {
+                "indexing" => "（索引构建中，语义结果可能不完整）",
+                "disabled" => "（未启用）",
+                "unavailable" => "（暂时不可用）",
+                "ready" => "（已就绪）",
+                _ => "",
+            };
+            writeln!(f, "语义检索 {status}{detail}")?;
+        }
+        if let Some(offset) = self.next_offset {
+            writeln!(
+                f,
+                "还有更多结果，下一页请使用 offset={offset}（CLI 参数 --offset {offset}）。"
+            )?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
@@ -72,7 +125,10 @@ impl Display for Record {
 impl Display for Reply {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let (versions, records): (&[Version], &[Record]) = match self {
-            Self::Search(m) => (&m.versions, &m.records),
+            Self::Search(m) => {
+                m.summary(f)?;
+                (&m.versions, &m.records)
+            }
             Self::History(v) => (v, &[]),
             Self::Record(r) => return write!(f, "{r}"),
         };

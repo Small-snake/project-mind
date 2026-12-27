@@ -21,6 +21,7 @@ jobs:
           sh scripts/configure.sh
           docker compose build app
           sh tests/check.sh
+          sh tests/check-search.sh
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io

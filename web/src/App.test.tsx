@@ -1,13 +1,23 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import {
+  render,
+  screen,
+  cleanup,
+  waitFor,
+  fireEvent,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import type { Results } from './api'
 
 const projects = [
   { id: 'a', name: '商城', role: 'maintainer' },
   { id: 'b', name: '库存', role: 'reader' },
 ]
-function server(initialized = true) {
+function server(
+  initialized = true,
+  search?: (params: Record<string, string>) => Partial<Results>,
+) {
   vi.stubGlobal('scrollTo', vi.fn())
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true
@@ -61,6 +71,9 @@ function server(initialized = true) {
       return respond({
         records: url.pathname.includes('/a/') ? [record] : [],
         versions: [],
+        search_mode: 'keyword',
+        semantic_status: 'disabled',
+        ...search?.(Object.fromEntries(url.searchParams)),
       })
     return new Response('{"error":"unknown"}', { status: 404 })
   })
@@ -121,6 +134,7 @@ test('待确认按页查询，比较历史和证据后仅批准目标版本', as
   history.replaceState({}, '', '/#/projects/a/review')
   render(<App />)
   await user.click(await screen.findByText('下一页'))
+  expect(screen.queryByRole('group', { name: '搜索方式' })).toBeNull()
   await user.click(await screen.findByText('核对变更'))
   await screen.findByText('7天')
   expect(screen.getAllByText('15天')).toHaveLength(2)
@@ -136,4 +150,71 @@ test('待确认按页查询，比较历史和证据后仅批准目标版本', as
     url.endsWith('/a/versions/v2/decision'),
   )
   expect(JSON.parse(String(decision?.[1]?.body))).toEqual({ action: 'approve' })
+})
+
+test('未启用语义搜索时仅开放关键词搜索', async () => {
+  server()
+  history.replaceState({}, '', '/#/projects/a')
+  render(<App />)
+  await screen.findByText(/本项目未启用语义搜索/)
+  expect(screen.getByText('关键词').getAttribute('aria-pressed')).toBe('true')
+  for (const mode of ['混合', '语义'])
+    expect(screen.getByText(mode).hasAttribute('disabled')).toBe(true)
+})
+
+test('混合搜索沿用项目默认设置，输入法选词和空查询切换模式不重复请求', async () => {
+  const search = vi.fn(() => ({
+    search_mode: 'hybrid' as const,
+    semantic_status: 'ready' as const,
+  }))
+  server(true, search)
+  const user = userEvent.setup()
+  history.replaceState({}, '', '/#/projects/a')
+  render(<App />)
+  await screen.findByText(/同时匹配关键词/)
+  expect(screen.getByText('混合').getAttribute('aria-pressed')).toBe('true')
+  const input = screen.getByLabelText('搜索知识库')
+  fireEvent.compositionStart(input)
+  await user.type(input, 'tui')
+  await new Promise((resolve) => setTimeout(resolve, 350))
+  expect(search).toHaveBeenCalledTimes(1)
+  fireEvent.change(input, { target: { value: '退款' } })
+  fireEvent.compositionEnd(input)
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(2))
+  expect(search).toHaveBeenLastCalledWith({ q: '退款' })
+  await user.clear(input)
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(3))
+  await user.click(screen.getByText('语义'))
+  expect(search).toHaveBeenCalledTimes(3)
+})
+
+test('搜索方式随翻页保留，切换后回到首页，区分索引未完成与关键词回退', async () => {
+  const search = vi.fn(({ mode }: Record<string, string>): Partial<Results> => {
+    if (mode === 'semantic')
+      return { semantic_status: 'unavailable', search_mode: 'keyword' }
+    if (mode === 'keyword')
+      return { semantic_status: 'ready', search_mode: 'keyword' }
+    return { semantic_status: 'indexing', search_mode: 'hybrid', more: true }
+  })
+  server(true, search)
+  const user = userEvent.setup()
+  history.replaceState({}, '', '/#/projects/a')
+  render(<App />)
+  await screen.findByText(/语义结果可能不完整/)
+  await user.click(screen.getByText('关键词'))
+  await user.type(screen.getByLabelText('搜索知识库'), '退款')
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(2))
+  expect(search).toHaveBeenLastCalledWith({ q: '退款', mode: 'keyword' })
+  await user.click(screen.getByText('混合'))
+  await user.click(await screen.findByText('下一页'))
+  expect(search).toHaveBeenLastCalledWith({
+    q: '退款',
+    mode: 'hybrid',
+    offset: '50',
+  })
+  await user.click(screen.getByText('语义'))
+  await screen.findByText(/语义搜索暂不可用。本次已改用关键词搜索/)
+  expect(search).toHaveBeenLastCalledWith({ q: '退款', mode: 'semantic' })
+  expect(screen.getByText('语义').getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('原始内容')).toBeTruthy()
 })

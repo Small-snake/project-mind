@@ -1330,7 +1330,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "pmind"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1346,10 +1346,11 @@ dependencies = [
 
 [[package]]
 name = "pmind-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "axum",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

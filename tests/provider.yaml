@@ -1,0 +1,16 @@
+services:
+  ollama:
+    image: python:3.12-alpine
+    command: python /provider.py
+    volumes:
+      - ./tests/provider.py:/provider.py:ro
+  app:
+    depends_on:
+      ollama:
+        condition: service_started
+    environment:
+      PMIND_EMBED_URL: http://ollama:11434/v1/embeddings
+      PMIND_EMBED_MODEL: fixture
+      PMIND_EMBED_KEY: ""
+      PMIND_EMBED_PROJECTS: "*"
+      PMIND_EMBED_MIN_SCORE: 0.45

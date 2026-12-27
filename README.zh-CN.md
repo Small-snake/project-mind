@@ -19,6 +19,14 @@ docker compose up -d --build
 
 打开 [本机知识库](http://127.0.0.1:8080)，用本地 `.env` 里的 `PMIND_SETUP_SECRET` 创建首个管理员。配置文件只在本机保存。端口被占用时修改 `PMIND_PORT`。已有数据库卷不能直接替换密码配置。
 
+## 启用本地语义检索
+
+在项目根目录运行 `sh scripts/local-search.sh` 可代替前面两条初始化和启动命令。它会在 Docker 内下载 Qwen3 Embedding 0.6B，后台索引已有原文与规则，无需模型密钥。启用后请用 `docker compose -f compose.yaml -f compose.local.yaml` 管理服务。已有实例请先备份。
+
+例子：录入「PM 确认用户注销账号后，历史订单仍然保留。」等索引完成，输入「删除账户后还能查到购买记录吗」。选择混合或语义搜索，查看匹配原话。也可以切换至关键词搜索对照。
+
+[升级、云端配置及检索原理](docs/search.md)
+
 ## 用两个项目试用
 
 1. 新建「商城」和「酒店」。分别记录「退款只支持全额，7天内可以申请」和「退款期限30天」。
@@ -30,7 +38,7 @@ docker compose up -d --build
 
 从项目页复制项目 ID，在「访问令牌」中生成只读令牌。按 [CLI 与 MCP 指南](crates/cli/README.md) 绑定代码仓库，使用 `pmind mcp`。每个项目单独配置令牌。读取用 [查证 Skill](skills/projectmind/SKILL.md)，写入用 [追加原话 Skill](skills/projectmind-add/SKILL.md)。
 
-首版无需模型密钥，支持关键词检索、手工关联证据、版本审核和原文追溯。服务端暂未实现语义搜索或自动生成答案。MCP 返回引文和链接，第三方客户端决定最终展示及发给模型的内容。
+默认只用关键词。启用向量模型后支持混合和语义搜索，服务端返回匹配依据，暂不自动生成答案。MCP 返回引文和链接，第三方客户端决定最终展示及发给模型的内容。
 
 ## 部署边界
 

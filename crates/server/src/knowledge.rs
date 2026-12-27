@@ -39,66 +39,11 @@ pub async fn source(
     Ok(Json(row))
 }
 // One evidence renderer for creation, search, and history. RLS also applies to the join.
-const VERSION: &str = "SELECT (to_jsonb(v)-'project_id') || jsonb_build_object('evidence',
+pub(crate) const VERSION: &str =
+    "SELECT (to_jsonb(v)-'project_id') || jsonb_build_object('evidence',
  (SELECT jsonb_agg(to_jsonb(r)-'project_id' ORDER BY e.position)
   FROM evidence e JOIN records r ON (r.project_id,r.id)=(e.project_id,e.record_id)
   WHERE (e.project_id,e.version_id)=(v.project_id,v.id))) FROM versions v WHERE v.project_id=$1";
-#[derive(Deserialize)]
-pub struct Search {
-    #[serde(default)]
-    q: String,
-    #[serde(default)]
-    offset: u32,
-    state: Option<String>,
-}
-pub async fn search(
-    State(pool): State<PgPool>,
-    h: HeaderMap,
-    Path(pid): Path<Uuid>,
-    Query(query): Query<Search>,
-) -> Api {
-    let mut s = scope(&pool, &h, pid).await?;
-    if query.q.len() > 512 {
-        return Err(bad("搜索词过长"));
-    }
-    let literal = query
-        .q
-        .replace('!', "!!")
-        .replace('%', "!%")
-        .replace('_', "!_");
-    let pattern = format!("%{literal}%");
-    let pending = match query.state.as_deref() {
-        None => false,
-        Some("pending") => true,
-        _ => return Err(bad("无效的筛选条件")),
-    };
-    let offset = i64::from(query.offset);
-    let mut records: Vec<Value> = if pending {
-        vec![]
-    } else {
-        sqlx::query_scalar("SELECT to_jsonb(r)-'project_id' FROM records r
-        WHERE project_id=$1 AND lower(text) LIKE lower($2) ESCAPE '!' ORDER BY created_at DESC,id LIMIT 51 OFFSET $3")
-        .bind(pid).bind(&pattern).bind(offset).fetch_all(&mut *s.tx).await?
-    };
-    let sql=format!("{VERSION} AND v.state IN ('active','pending') AND (NOT $3 OR v.state='pending') AND
-        (lower(v.title) LIKE lower($2) ESCAPE '!' OR lower(v.body) LIKE lower($2) ESCAPE '!' OR EXISTS(
-        SELECT FROM evidence e JOIN records r ON (r.project_id,r.id)=(e.project_id,e.record_id)
-        WHERE (e.project_id,e.version_id)=(v.project_id,v.id) AND lower(r.text) LIKE lower($2) ESCAPE '!'))
-        ORDER BY v.created_at DESC,v.id LIMIT 51 OFFSET $4");
-    let mut versions: Vec<Value> = sqlx::query_scalar(&sql)
-        .bind(pid)
-        .bind(pattern)
-        .bind(pending)
-        .bind(offset)
-        .fetch_all(&mut *s.tx)
-        .await?;
-    let more = records.len() > 50 || versions.len() > 50;
-    records.truncate(50);
-    versions.truncate(50);
-    Ok(Json(
-        json!({"records":records,"versions":versions,"more":more}),
-    ))
-}
 #[derive(Deserialize)]
 pub struct History {
     title: String,

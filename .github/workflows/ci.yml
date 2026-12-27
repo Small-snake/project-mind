@@ -17,3 +17,4 @@ jobs:
         working-directory: web
       - run: sh scripts/configure.sh && docker compose build app
       - run: sh tests/check.sh
+      - run: sh tests/check-search.sh

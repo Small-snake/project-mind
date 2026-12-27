@@ -1,6 +1,9 @@
 mod auth;
+mod embedding;
+mod indexer;
 mod knowledge;
 mod projects;
+mod search;
 
 use axum::{
     Json, Router,
@@ -56,7 +59,7 @@ impl IntoResponse for Error {
         (self.0, Json(json!({"error":self.1}))).into_response()
     }
 }
-fn routes(pool: PgPool) -> Router {
+fn routes(pool: PgPool, model: embedding::Provider) -> Router {
     let scoped = Router::new()
         .route(
             "/members",
@@ -66,7 +69,7 @@ fn routes(pool: PgPool) -> Router {
         .route("/tokens/{id}", delete(projects::revoke))
         .route("/records", post(knowledge::record))
         .route("/records/{id}", get(knowledge::source))
-        .route("/search", get(knowledge::search))
+        .route("/search", get(search::search))
         .route(
             "/versions",
             get(knowledge::history).post(knowledge::propose),
@@ -89,7 +92,7 @@ fn routes(pool: PgPool) -> Router {
     Router::new().nest("/api",api)
         .fallback_service(ServeDir::new(std::env::var("WEB_ROOT").unwrap_or_else(|_|"/web".into())))
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")))
-        .with_state(pool)
+        .layer(axum::Extension(model)).with_state(pool)
 }
 #[tokio::main]
 async fn main() {
@@ -102,6 +105,15 @@ async fn main() {
     let valid:bool=sqlx::query_scalar("SELECT current_user='pmind_app' AND NOT rolsuper AND NOT rolbypassrls AND row_security_active('records') FROM pg_roles WHERE rolname=current_user")
         .fetch_one(&pool).await.expect("schema unavailable");
     assert!(valid, "runtime must use restricted role with RLS");
+    let model = embedding::Embedder::configure();
+    if let Some(m) = &model {
+        let ready:bool=sqlx::query_scalar("SELECT CASE WHEN to_regclass('search_items') IS NULL THEN false ELSE row_security_active('search_items'::text) END").fetch_one(&pool).await.unwrap_or(false);
+        assert!(
+            ready,
+            "Apply migrations/003-semantic.sql using scripts/upgrade-search.sh first"
+        );
+        tokio::spawn(indexer::run(pool.clone(), m.clone()));
+    }
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await.unwrap();
-    axum::serve(listener, routes(pool)).await.unwrap();
+    axum::serve(listener, routes(pool, model)).await.unwrap();
 }

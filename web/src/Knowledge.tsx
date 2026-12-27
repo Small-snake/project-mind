@@ -18,6 +18,7 @@ import {
   type Source,
   type Version,
   type Results,
+  type SearchMode,
 } from './api'
 import { CopyText, ErrorText, LayersArt, Loading, Modal } from './ui'
 
@@ -168,14 +169,102 @@ function resultsPath(
   base: string,
   query: string,
   offset: number,
+  mode?: SearchMode,
   review = false,
 ) {
   return (
     base +
     '/search?q=' +
     encodeURIComponent(query) +
+    (query && mode ? '&mode=' + mode : '') +
     (review ? '&state=pending' : '') +
     (offset ? '&offset=' + offset : '')
+  )
+}
+
+function useSearchInput() {
+  const [value, type] = useState('')
+  const [composing, compose] = useState(false)
+  const [query, search] = useState('')
+  const [offset, move] = useState(0)
+  useEffect(() => {
+    if (composing || value === query) return
+    const timer = setTimeout(() => {
+      search(value)
+      move(0)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [composing, value, query])
+  return {
+    query,
+    offset,
+    move,
+    submit(text = value) {
+      type(text)
+      search(text)
+      move(0)
+    },
+    input: {
+      value,
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+        type(e.target.value),
+      onCompositionStart: () => compose(true),
+      onCompositionEnd: () => compose(false),
+    },
+  }
+}
+
+const modes = {
+  hybrid: ['混合', '同时匹配关键词和相近含义'],
+  keyword: ['关键词', '匹配包含搜索词的内容'],
+  semantic: ['语义', '查找含义相近、措辞不同的内容'],
+}
+function SearchModes({
+  mode,
+  choose,
+  data,
+  query,
+}: {
+  mode?: SearchMode
+  choose: (mode: SearchMode) => void
+  data?: Results
+  query: string
+}) {
+  // Keep the controls stable while a new page of results is loading.
+  const [lastStatus, remember] = useState<Results['semantic_status']>()
+  useEffect(() => {
+    if (data) remember(data.semantic_status ?? 'disabled')
+  }, [data])
+  const status = data?.semantic_status ?? lastStatus
+  const active = status === 'disabled' ? 'keyword' : (mode ?? 'hybrid')
+  const hints = {
+    disabled: '本项目未启用语义搜索，仅按关键词匹配。',
+    unavailable: '语义搜索暂不可用。',
+    indexing: '正在建立语义索引，语义结果可能不完整。',
+    ready: modes[active][1],
+  }
+  const fallback =
+    query && active !== 'keyword' && data?.search_mode === 'keyword'
+
+  return (
+    <div className="search-options">
+      <div role="group" aria-label="搜索方式">
+        {(Object.keys(modes) as SearchMode[]).map((key) => (
+          <button
+            key={key}
+            aria-pressed={active === key}
+            disabled={!status || (status === 'disabled' && key !== 'keyword')}
+            onClick={() => key !== active && choose(key)}
+          >
+            {modes[key][0]}
+          </button>
+        ))}
+      </div>
+      <small role="status" className={status}>
+        {data && status && hints[status]}
+        {fallback && '本次已改用关键词搜索。'}
+      </small>
+    </div>
   )
 }
 
@@ -189,9 +278,10 @@ function Editor({
   const [selected, select] = useState<Source[]>(
     initial.record ? [initial.record] : [],
   )
-  const [query, setQuery] = useState('')
-  const [offset, move] = useState(0)
-  const { data, error } = useGet<Results>(resultsPath(base, query, offset))
+  const { input, query, offset, move } = useSearchInput()
+  const { data, error } = useGet<Results>(
+    resultsPath(base, query, offset, 'keyword'),
+  )
   const action = useAction()
   const records = [
     ...selected,
@@ -242,15 +332,7 @@ function Editor({
         </label>
         <label>
           关联原话（已选 {selected.length}）
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => {
-              move(0)
-              setQuery(e.target.value)
-            }}
-            placeholder="搜索原话"
-          />
+          <input type="search" {...input} placeholder="搜索原话" />
         </label>
         <div className="choices">
           {records.map((r) => (
@@ -393,17 +475,18 @@ export function Knowledge({
   const [panel, show] = useState<Panel>()
   const [message, notify] = useState('')
   const [rev, refresh] = useState(0)
-  const [query, search] = useState('')
+  const { input, query, offset, move, submit } = useSearchInput()
+  const [mode, setMode] = useState<SearchMode>()
   const [filter, setFilter] = useState('全部')
-  const [keyword, type] = useState('')
   const maintainer = project.role === 'maintainer'
   const write = maintainer || project.role === 'contributor'
   const source = useGet<Source>(
     sourceId ? base + '/records/' + encodeURIComponent(sourceId) : '',
   )
-  const [offset, move] = useState(0)
   const { data, error } = useGet<Results>(
-    sourceId ? '' : resultsPath(base, query, offset, review),
+    sourceId
+      ? ''
+      : resultsPath(base, query, offset, review ? 'keyword' : mode, review),
     rev,
   )
   const versions =
@@ -411,13 +494,6 @@ export function Knowledge({
       review ? v.state === 'pending' : filter !== '原话',
     ) || []
   const records = review || filter === '规则' ? [] : data?.records || []
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      search(keyword)
-      move(0)
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [keyword])
   useEffect(() => {
     const timer = setTimeout(() => notify(''), 3600)
     return () => clearTimeout(timer)
@@ -492,19 +568,32 @@ export function Knowledge({
             <Search />
             <input
               type="search"
-              placeholder="搜索本项目的规则、内容或原话"
+              placeholder={review ? '搜索待确认的规则' : '搜索规则或原话'}
               aria-label="搜索知识库"
-              value={keyword}
-              onChange={(e) => type(e.target.value)}
+              {...input}
             />
             <button
               className="ghost"
               aria-label="刷新"
-              onClick={() => refresh((r) => r + 1)}
+              onClick={() => {
+                if (input.value !== query) submit()
+                refresh((r) => r + 1)
+              }}
             >
               <RefreshCw />
             </button>
           </div>
+          {!review && (
+            <SearchModes
+              mode={mode}
+              data={data}
+              query={query}
+              choose={(next) => {
+                setMode(next)
+                if (query || input.value) submit()
+              }}
+            />
+          )}
           {!review && (
             <div className="tabs">
               {['全部', '规则', '原话'].map((f) => (
@@ -543,7 +632,9 @@ export function Knowledge({
                 {offset
                   ? '请翻页或更换筛选条件。'
                   : query
-                    ? '试试更短的关键词。'
+                    ? data.search_mode === 'semantic'
+                      ? '试试换个说法，或切换到混合搜索。'
+                      : '试试更短的关键词。'
                     : review
                       ? '新提交的提议会显示在这里。'
                       : write
@@ -614,8 +705,7 @@ export function Knowledge({
         <Capture
           {...form}
           saved={() => {
-            type('')
-            search('')
+            submit('')
             setFilter('全部')
             form.done('原话已保存')
           }}

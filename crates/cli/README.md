@@ -10,6 +10,9 @@
 export PMIND_SERVER=http://127.0.0.1:8080
 pmind init --server "$PMIND_SERVER" --project 11111111-1111-4111-8111-111111111111
 pmind search '退款'
+pmind search '退款' --mode keyword --json
+pmind search '能退钱吗' --mode semantic --json
+pmind search '退款' --mode hybrid --offset 50 --json
 pmind search --json
 pmind history '退款期限' --json
 pmind source 22222222-2222-4222-8222-222222222222 --json
@@ -17,7 +20,11 @@ pmind source 22222222-2222-4222-8222-222222222222 --json
 
 替换示例地址、项目和记录 UUID。远程地址使用 HTTPS，仅本机支持 HTTP。地址不带路径、查询参数或凭据。初始化只创建当前目录的 `.projectmind/config.toml`，保存服务器地址和项目 UUID，已有绑定不会被覆盖。其他命令均从该目录启动。服务地址必须与 `PMIND_SERVER` 相符，客户端不跟随重定向。服务器逐次校验令牌所属项目和权限。
 
-`search` 省略关键词时返回最近结果。仅 `active` 已生效，`pending` 仍待确认。`history` 按完整规则标题查询，也会列出已替代、已驳回版本。原文附有记录链接。终端会转义控制符，逐字处理请读取 JSON 的 `text`。
+`search` 省略查询词时返回最近结果。输入查询词后，已配置语义检索的服务默认使用混合检索。可用 `--mode keyword` 查原词、`--mode semantic` 查相近说法，或用 `--mode hybrid` 合并两类结果。语义检索未启用或不可用时，服务会使用关键词检索。
+
+JSON 与 MCP 的 `search_mode` 表示实际检索方式。`semantic_status` 为 `disabled`（未启用）、`ready`（已就绪）、`indexing`（建索引中，结果可能不完整）或 `unavailable`（暂时不可用）。旧服务可能省略这些字段。原文、规则每页各最多 50 条。如果 `more` 为 `true`，请保持查询词和模式不变，从默认偏移量 0 起，每次将 `--offset` 增加 50。
+
+仅 `active` 已生效，`pending` 仍待确认。`history` 按完整规则标题查询，也会列出已替代、已驳回版本。原文附有记录链接。终端会转义控制符，逐字处理请读取 JSON 的 `text`。
 
 追加需要项目写入权限及允许追加的令牌。多行或敏感内容用标准输入，可保留文件末尾的换行。
 
@@ -32,7 +39,7 @@ pmind add --stdin --source '邮件原文' --json < message.txt
 
 | 工具 | 参数 | 结果 |
 | --- | --- | --- |
-| search | q 可省略 | records 和 versions |
+| search | q、mode、offset 均可省略 | records、versions、search_mode、semantic_status、more |
 | source | id | 原文记录 |
 | history | title | versions 数组，含原文 |
 | add | text、可选 source | 新记录，仅 `pmind mcp --allow-add` 启用 |

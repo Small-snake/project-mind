@@ -1,0 +1,19 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - modeldata:/root/.ollama
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+  app:
+    depends_on:
+      ollama:
+        condition: service_started
+    environment:
+      PMIND_EMBED_URL: http://ollama:11434/v1/embeddings
+      PMIND_EMBED_MODEL: qwen3-embedding:0.6b
+      PMIND_EMBED_KEY: ""
+      PMIND_EMBED_PROJECTS: "*"
+volumes:
+  modeldata:

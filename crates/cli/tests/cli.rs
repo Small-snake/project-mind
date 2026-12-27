@@ -150,17 +150,24 @@ fn rejects_redirects_and_authorization_failures() {
 }
 #[test]
 fn stdio_read_only_tools_and_evidence() {
-    check_mcp(false)
+    check_mcp(false, false)
 }
 
 #[test]
 fn stdio_explicit_append() {
-    check_mcp(true)
+    check_mcp(true, false)
 }
 
-fn check_mcp(write: bool) {
+#[test]
+fn stdio_semantic_search_and_pagination() {
+    check_mcp(false, true)
+}
+
+fn check_mcp(write: bool, semantic: bool) {
     let reply = if write {
         record()
+    } else if semantic {
+        json!({"records":[record()],"versions":[],"search_mode":"semantic","semantic_status":"indexing","more":true})
     } else {
         json!({"records":[record()],"versions":[]})
     };
@@ -216,7 +223,12 @@ fn check_mcp(write: bool) {
     writeln!(input,"{}",json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add","arguments":{"text":RAW}}})).unwrap();
     let denied = next();
     assert!(denied["error"].is_object() || denied["result"]["isError"] == true);
-    writeln!(input,"{}",json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"q":"退款"}}})).unwrap();
+    let arguments = if semantic {
+        json!({"q":"退款","mode":"semantic","offset":50})
+    } else {
+        json!({"q":"退款"})
+    };
+    writeln!(input,"{}",json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":arguments}})).unwrap();
     let output = next();
     assert_eq!(
         output["result"]["structuredContent"]["records"][0]["text"],
@@ -228,10 +240,21 @@ fn check_mcp(write: bool) {
             .unwrap()
             .contains(RAW)
     );
+    let params = if semantic {
+        let result = &output["result"]["structuredContent"];
+        assert_eq!(result["search_mode"], "semantic");
+        assert_eq!(result["semantic_status"], "indexing");
+        assert_eq!(result["more"], true);
+        let text = output["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("indexing") && text.contains("100"));
+        "&mode=semantic&offset=50"
+    } else {
+        ""
+    };
     drop(input);
     assert!(p.wait().unwrap().success());
     assert!(h.join().unwrap().0.starts_with(&format!(
-        "GET /api/projects/{PID}/search?q=%E9%80%80%E6%AC%BE "
+        "GET /api/projects/{PID}/search?q=%E9%80%80%E6%AC%BE{params} "
     )));
 }
 
@@ -298,4 +321,67 @@ fn reject_symlink_to_other_binding() {
         .output()
         .unwrap();
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("symlink"));
+}
+
+#[test]
+fn search_keeps_metadata_and_original_evidence() {
+    let version = json!({"id":RID,"title":"A","state":"active","body":"15天","author":"Lin","created_at":"2025","evidence":[record()]});
+    let reply = json!({"records":[],"versions":[version],"more":false,"search_mode":"hybrid","semantic_status":"ready"});
+    let (dir, server, h) = fixture("200 OK", reply);
+    let out = cli(&dir, &server)
+        .args([
+            "search", "A & B", "--mode", "hybrid", "--offset", "50", "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(h.join().unwrap().0.starts_with(&format!(
+        "GET /api/projects/{PID}/search?q=A+%26+B&mode=hybrid&offset=50 "
+    )));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["more"], false);
+    assert_eq!(result["search_mode"], "hybrid");
+    assert_eq!(result["semantic_status"], "ready");
+    let evidence = &result["versions"][0]["evidence"][0];
+    assert_eq!(evidence["text"], RAW);
+    assert_eq!(
+        evidence["url"],
+        format!("{server}/#/projects/{PID}/records/{RID}")
+    );
+}
+
+#[test]
+fn search_reports_fallback_and_next_offset() {
+    let (dir, server, h) = fixture(
+        "200 OK",
+        json!({"records":[record()],"versions":[],"more":true,"search_mode":"keyword","semantic_status":"unavailable"}),
+    );
+    let out = cli(&dir, &server)
+        .args(["search", "A", "--mode", "semantic", "--offset", "50"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    h.join().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    for item in [RAW, "keyword", "unavailable", "回退", "100"] {
+        assert!(text.contains(item), "{text}");
+    }
+}
+
+#[test]
+fn search_without_options_preserves_legacy_query_and_reply() {
+    let reply = json!({"records":[],"versions":[]});
+    let (dir, server, h) = fixture("200 OK", reply.clone());
+    let out = cli(&dir, &server)
+        .args(["search", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        h.join()
+            .unwrap()
+            .0
+            .starts_with(&format!("GET /api/projects/{PID}/search?q= "))
+    );
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), reply);
 }
