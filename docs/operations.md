@@ -24,8 +24,9 @@ cargo test --workspace --locked
 sh scripts/configure.sh
 docker compose build app
 sh tests/check.sh
+sh tests/check-search.sh
 ```
 
-The last command requires Python 3, Docker Compose, curl and OpenSSL. It creates a separate Compose project with generated credentials and deletes only its own test volumes on exit. Never run tests/smoke.py directly against a populated database.
+The two integration scripts require Python 3, Docker Compose, curl and OpenSSL. Each creates separate Compose projects with generated credentials and deletes only its own test volumes on exit. Never run tests/smoke.py directly against a populated database.
 
-最后一条命令会在独立的临时 Compose 项目中测试数据库隔离、角色、规则历史、CLI、MCP 和备份恢复。仅清理临时实例。
+最后两条命令在独立的临时 Compose 项目中测试数据库隔离、角色、规则历史、CLI、MCP、备份恢复和两种向量接口。仅清理临时实例。

@@ -2,15 +2,19 @@
 
 ## Local setup / 本机模型
 
-From the repository root run `sh scripts/local-search.sh`. This opts all projects into local indexing, starts PostgreSQL and Ollama, applies migration 003, downloads [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) if absent and starts the app. In this configuration the app does not send project text to a cloud model. In subsequent shell sessions run the following before Compose commands.
+From the repository root run `sh scripts/local-search.sh`. This opts all projects into local indexing, starts PostgreSQL and Ollama, applies migration 003, downloads [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) if absent and starts the app. In this configuration the app does not send project text to a cloud model. After a successful start the script saves `COMPOSE_FILE=compose.yaml:compose.local.yaml` in `.env` unless a custom value is present. Use the export below only to override a custom value in the current shell.
 
-在仓库根目录运行 `sh scripts/local-search.sh`。首次使用需要联网下载镜像和约 639 MB 模型。向量计算在本地 Ollama 容器执行，所有项目分别索引。后续使用 Compose 命令前执行下方第一行。普通 `compose.yaml` 默认只用关键词。
+在仓库根目录运行 `sh scripts/local-search.sh`。首次使用需要联网下载镜像和约 639 MB 模型。向量计算在本地 Ollama 容器执行，所有项目分别索引。启动成功后，脚本在 `.env` 中保存本地模式，普通重启会保留语义搜索。已有自定义 `COMPOSE_FILE` 时脚本保留原值，此时可执行下方第一行临时切换。普通 `compose.yaml` 默认只用关键词。
 
 ```sh
 export COMPOSE_FILE=compose.yaml:compose.local.yaml
 docker compose ps
 docker compose exec ollama ollama list
 ```
+
+The bundled Ollama uses its native `/api/embed` endpoint with four CPU threads by default. Set `PMIND_OLLAMA_THREADS` to a positive integer in `.env` and recreate the app to tune for your hardware. Changing the thread count or upgrading the bundled service from v0.2.0 reuses vectors for the same model. To switch back to base Compose, remove the script's `COMPOSE_FILE` line and unset any shell override before recreating the app.
+
+内置 Ollama 使用原生接口，默认 4 个 CPU 线程。在 `.env` 里设置正整数 `PMIND_OLLAMA_THREADS` 后运行 `docker compose up -d app` 即可调整。仅修改线程数或从 v0.2.0 升级内置服务时，同模型的向量可以复用。回到基础配置前，删除脚本添加的 `COMPOSE_FILE` 行并取消终端中同名变量，再重新创建应用。
 
 **Upgrade from 0.1 / 已有实例升级**. Back up the database and keep the original .env and volume. The local script applies the idempotent migration. For an existing remote or keyword-only deployment run `sh scripts/upgrade-search.sh` with the database running, then rebuild the app. Restore pre-0.2 dumps before applying this migration to the restored database. Never use down -v to upgrade.
 
@@ -30,7 +34,7 @@ PMIND_EMBED_KEY=
 PMIND_EMBED_MIN_SCORE=0.45
 ```
 
-Use a new model identifier when replacing weights. A new endpoint or model name triggers reindexing. Local HTTP is restricted to localhost, loopback, ollama or host.docker.internal. An asterisk for all projects is accepted only for these local names. Remote deployments require HTTPS. Only one embedding configuration per instance is supported.
+Use a new model identifier when replacing weights. Changing the provider or model name triggers reindexing. Local HTTP is restricted to localhost, loopback, ollama or host.docker.internal. An asterisk for all projects is accepted only for these local names. Remote deployments require HTTPS. Only one embedding configuration per instance is supported.
 
 ## Behavior / 行为
 
@@ -47,4 +51,4 @@ pmind search '历史订单' --mode keyword
 pmind search '注销后订单还在吗' --mode semantic --offset 0
 ```
 
-`sh tests/check-search.sh` exercises the pipeline with a deterministic provider on an isolated Compose instance. `tests/semantic.py` can also run against an empty, disposable local-model server using PMIND_URL and PMIND_SETUP_SECRET. Never point it at a real deployment.
+`sh tests/check-search.sh` exercises the pipeline with isolated deterministic providers for the Ollama and OpenAI-compatible protocols. It also checks project tokens, original source links, malformed responses and recovery. `tests/semantic.py` can also run against an empty, disposable local-model server using PMIND_URL and PMIND_SETUP_SECRET. Never point it at a real deployment.

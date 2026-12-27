@@ -1,4 +1,4 @@
-//! An optional OpenAI-compatible embedding endpoint. Knowledge stays in Postgres.
+//! Local Ollama and OpenAI-compatible embeddings. Knowledge stays in Postgres.
 use super::*;
 use reqwest::{Client, Url};
 use sha2::{Digest, Sha256};
@@ -10,6 +10,7 @@ pub struct Embedder {
     url: Url,
     model: String,
     key: String,
+    ollama_threads: Option<u16>,
     allow: Option<HashSet<Uuid>>,
     pub fingerprint: String,
     pub min_score: f64,
@@ -17,6 +18,10 @@ pub struct Embedder {
 #[derive(Deserialize)]
 struct ResponseBody {
     data: Vec<Entry>,
+}
+#[derive(Deserialize)]
+struct OllamaResponse {
+    embeddings: Vec<Vec<f32>>,
 }
 #[derive(Deserialize)]
 struct Entry {
@@ -75,7 +80,15 @@ impl Embedder {
             (0.0..=1.0).contains(&min_score),
             "similarity must be between 0 and 1"
         );
-        let fingerprint = format!("{:x}", Sha256::digest(format!("chunks-v1\n{url}\n{model}")));
+        let ollama_threads = (local && url.path() == "/api/embed").then(|| {
+            let n = env::var("PMIND_OLLAMA_THREADS")
+                .unwrap_or_else(|_| "4".into())
+                .parse::<u16>()
+                .expect("invalid PMIND_OLLAMA_THREADS");
+            assert!(n > 0, "PMIND_OLLAMA_THREADS must be positive");
+            n
+        });
+        let fingerprint = fingerprint(&url, &model);
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(3))
             .redirect(reqwest::redirect::Policy::none())
@@ -87,6 +100,7 @@ impl Embedder {
             model,
             key: setting("PMIND_EMBED_KEY"),
             allow,
+            ollama_threads,
             fingerprint,
             min_score,
         }))
@@ -95,24 +109,32 @@ impl Embedder {
         self.allow.as_ref().is_none_or(|ids| ids.contains(&pid))
     }
     async fn vectors(&self, input: &[String], seconds: u64) -> Option<Vec<String>> {
+        let payload = match self.ollama_threads {
+            Some(n) => json!({"model": self.model, "input": input, "options": {"num_thread": n}}),
+            None => json!({"model": self.model, "input": input, "encoding_format": "float"}),
+        };
         let mut req = self
             .http
             .post(self.url.clone())
             .timeout(Duration::from_secs(seconds))
-            .json(&json!({"model":self.model,"input":input,"encoding_format":"float"}));
+            .json(&payload);
         if !self.key.is_empty() {
             req = req.bearer_auth(&self.key)
         }
-        let body = req
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json::<ResponseBody>()
-            .await
-            .ok()?;
-        validate(body.data, input.len())
+        let res = req.send().await.ok()?.error_for_status().ok()?;
+        let data = if self.ollama_threads.is_some() {
+            res.json::<OllamaResponse>()
+                .await
+                .ok()?
+                .embeddings
+                .into_iter()
+                .enumerate()
+                .map(|(index, embedding)| Entry { index, embedding })
+                .collect()
+        } else {
+            res.json::<ResponseBody>().await.ok()?.data
+        };
+        validate(data, input.len())
     }
     pub async fn query(&self, q: &str) -> Option<String> {
         self.vectors(&[q.to_owned()], 8).await?.pop()
@@ -125,6 +147,19 @@ impl Embedder {
         }
         Some(out)
     }
+}
+
+// The bundled Ollama exposes both routes for the same model. Reuse existing
+// v0.2.0 vectors on upgrade. Other endpoint or model changes still reindex.
+fn fingerprint(url: &Url, model: &str) -> String {
+    let endpoint = match url.as_str() {
+        "http://ollama:11434/api/embed" => "http://ollama:11434/v1/embeddings",
+        other => other,
+    };
+    format!(
+        "{:x}",
+        Sha256::digest(format!("chunks-v1\n{endpoint}\n{model}"))
+    )
 }
 
 // Serialize finite numeric components only, then bind as SQL parameters.
@@ -171,6 +206,16 @@ fn chunks(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bundled_upgrade_reuses_only_the_same_model() {
+        let old = Url::parse("http://ollama:11434/v1/embeddings").unwrap();
+        let local = Url::parse("http://ollama:11434/api/embed").unwrap();
+        let remote = Url::parse("https://example.org/v1/embeddings").unwrap();
+        let original = fingerprint(&old, "qwen");
+        assert_eq!(original, fingerprint(&local, "qwen"));
+        assert_ne!(original, fingerprint(&local, "other"));
+        assert_ne!(original, fingerprint(&remote, "qwen"));
+    }
     #[test]
     fn chunk_unicode_and_overlap() {
         let s = "🔴".repeat(701);

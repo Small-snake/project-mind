@@ -21,7 +21,7 @@ docker compose up -d --build
 
 ## 启用本地语义检索
 
-在项目根目录运行 `sh scripts/local-search.sh` 可代替前面两条初始化和启动命令。它会在 Docker 内下载 Qwen3 Embedding 0.6B，后台索引已有原文与规则，无需模型密钥。启用后请用 `docker compose -f compose.yaml -f compose.local.yaml` 管理服务。已有实例请先备份。
+在项目根目录运行 `sh scripts/local-search.sh` 可代替前面两条初始化和启动命令。它会在 Docker 内下载 Qwen3 Embedding 0.6B，后台索引已有原文与规则，无需模型密钥。脚本会在 `.env` 中保存本地模式，后续可以直接使用 `docker compose up -d`。已有自定义 `COMPOSE_FILE` 时会保留原值，请按脚本提示启动。已有实例请先备份。
 
 例子：录入「PM 确认用户注销账号后，历史订单仍然保留。」等索引完成，输入「删除账户后还能查到购买记录吗」。选择混合或语义搜索，查看匹配原话。也可以切换至关键词搜索对照。
 

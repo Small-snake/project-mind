@@ -23,7 +23,7 @@ Open [localhost:8080](http://127.0.0.1:8080). Read the generated `PMIND_SETUP_SE
 
 The web UI is currently in Chinese. No model key is required. [Search modes and upgrades](docs/search.md) · [Ollama embedding API](https://docs.ollama.com/api/openai-compatibility)
 
-**Want to search by meaning?** Run `sh scripts/local-search.sh` instead of the two setup commands above. This starts a private Ollama container and indexes all projects locally with Qwen3 Embedding 0.6B. Use `docker compose -f compose.yaml -f compose.local.yaml` for subsequent operations. The basic deployment stays keyword-only. Hybrid search combines literal and semantic results using reciprocal rank fusion and displays the original records. It does not generate answers.
+**Want to search by meaning?** Run `sh scripts/local-search.sh` instead of the two setup commands above. This starts a private Ollama container and indexes all projects locally with Qwen3 Embedding 0.6B. The script saves the local Compose files in `.env` for subsequent restarts, preserving any custom `COMPOSE_FILE`. The basic deployment stays keyword-only. Hybrid search combines literal and semantic results using reciprocal rank fusion and displays the original records. It does not generate answers.
 
 ## Try two projects
 

@@ -9,7 +9,8 @@ services:
       ollama:
         condition: service_started
     environment:
-      PMIND_EMBED_URL: http://ollama:11434/v1/embeddings
+      PMIND_EMBED_URL: http://ollama:11434${PMIND_FIXTURE_PATH:-/v1/embeddings}
+      PMIND_OLLAMA_THREADS: "3"
       PMIND_EMBED_MODEL: fixture
       PMIND_EMBED_KEY: ""
       PMIND_EMBED_PROJECTS: "*"
