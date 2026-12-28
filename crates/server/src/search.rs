@@ -14,13 +14,60 @@ pub struct Search {
     mode: Option<String>,
 }
 type Page = (Vec<Value>, Vec<Value>);
+
+#[derive(serde::Serialize)]
+struct Matches {
+    records: Vec<Value>,
+    versions: Vec<Value>,
+    more: bool,
+    search_mode: &'static str,
+    semantic_status: &'static str,
+    chat_enabled: bool,
+}
+
 pub async fn search(
     State(pool): State<PgPool>,
     Extension(provider): Extension<Provider>,
+    Extension(chat): Extension<chat::Provider>,
     h: HeaderMap,
     Path(pid): Path<Uuid>,
     Query(query): Query<Search>,
 ) -> Api {
+    let mut result = retrieve(&pool, provider, &h, pid, query).await?;
+    result.chat_enabled = chat.is_some_and(|c| c.enabled(pid));
+    Ok(Json(json!(result)))
+}
+
+pub async fn for_question(
+    pool: &PgPool,
+    provider: Provider,
+    h: &HeaderMap,
+    pid: Uuid,
+    q: String,
+) -> Result<Page, Error> {
+    let page = retrieve(
+        pool,
+        provider,
+        h,
+        pid,
+        Search {
+            q,
+            offset: 0,
+            state: None,
+            mode: None,
+        },
+    )
+    .await?;
+    Ok((page.records, page.versions))
+}
+
+async fn retrieve(
+    pool: &PgPool,
+    provider: Provider,
+    h: &HeaderMap,
+    pid: Uuid,
+    query: Search,
+) -> Result<Matches, Error> {
     if query.q.len() > 512 || query.q.contains('\0') {
         return Err(bad("搜索词无效或过长"));
     }
@@ -42,7 +89,7 @@ pub async fn search(
         .replace('_', "!_");
     let pattern = format!("%{literal}%");
     let offset = i64::from(query.offset);
-    let mut s = scope(&pool, &h, pid).await?;
+    let mut s = scope(pool, h, pid).await?;
     let mut status = "disabled";
     let mut mode = "keyword";
     let mut vector_page = None;
@@ -64,7 +111,7 @@ pub async fn search(
             // case someone revoked access while the model was running.
             s.tx.rollback().await?;
             let embedding = model.query(&query.q).await;
-            s = scope(&pool, &h, pid).await?;
+            s = scope(pool, h, pid).await?;
             if let Some(query_vector) = embedding {
                 let valid:bool=sqlx::query_scalar("SELECT COALESCE((SELECT vector_dims(chunks[1])=vector_dims($3::text::vector) FROM search_items WHERE project_id=$1 AND model=$2 LIMIT 1),false)")
                     .bind(pid).bind(&model.fingerprint).bind(&query_vector).fetch_one(&mut *s.tx).await?;
@@ -97,10 +144,14 @@ pub async fn search(
     let more = records.len() > 50 || versions.len() > 50;
     records.truncate(50);
     versions.truncate(50);
-    Ok(Json(
-        json!({"records":records,"versions":versions,"more":more,
-        "search_mode":mode,"semantic_status":status}),
-    ))
+    Ok(Matches {
+        records,
+        versions,
+        more,
+        search_mode: mode,
+        semantic_status: status,
+        chat_enabled: false,
+    })
 }
 
 async fn hydrate(s: &mut projects::Scope, ids: Vec<(String, Uuid)>) -> Result<Page, Error> {

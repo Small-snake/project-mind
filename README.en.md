@@ -51,6 +51,8 @@ Keyword, semantic and hybrid search follow the same permissions. Rules link back
 
 ## Connect a coding agent
 
+From your business repository, run `sh ~/project-mind/scripts/cline.sh` if the checkout is at that path. The launcher prompts for the server, project ID and token. It enables read-only ProjectMind tools for one Cline CLI session. Use a company-approved model because Cline can send retrieved text to its provider. [Cline and optional OpenAI-compatible web Q&A](docs/cline.md)
+
 Create a read-only token in **访问令牌** (Access tokens), copy the project ID and follow the [CLI & MCP guide](crates/cli/README.md) to bind a repository. Each token belongs to one project. Removing a member revokes their tokens for that project.
 
 ## Other deployment options

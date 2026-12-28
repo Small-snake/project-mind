@@ -35,6 +35,7 @@ export interface Version {
 }
 export type SearchMode = 'hybrid' | 'keyword' | 'semantic'
 export interface Results {
+  chat_enabled?: boolean
   records: Source[]
   versions: Version[]
   more?: boolean

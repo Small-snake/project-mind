@@ -53,6 +53,16 @@ sh scripts/local-search.sh
 
 关键词、语义和混合检索使用同一套项目权限。每条规则都关联原始记录，点 **查看原文** 就能核对当时的措辞、来源、记录人和时间。[查看规则与原话截图](docs/assets/project.png)
 
+## 用 Cline CLI 查当前项目
+
+在业务仓库根目录运行下面的命令（假设 ProjectMind 源码位于 `~/project-mind`）。首次按提示输入知识库地址、项目 ID 和访问令牌，启动后直接问「请用 ProjectMind 查退款期限，附上原话和链接」。
+
+```sh
+sh ~/project-mind/scripts/cline.sh
+```
+
+[开发机准备和 Cline 操作步骤](docs/cline.md) · [接入公司 OpenAI 兼容模型，开启网页问答](docs/cline.md#2-管理员开启网页-ai-问答)
+
 ## 给代码仓库和 AI 助手授权
 
 在对应项目的 **访问令牌** 中创建只读令牌，复制项目 ID，按 [CLI 与 MCP 指南](crates/cli/README.md) 绑定业务仓库。即使林悦同时加入了三个项目，她在商城创建的令牌也只能访问商城。移除成员时，系统会撤销该成员在这个项目的令牌。

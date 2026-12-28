@@ -41,6 +41,8 @@ function server(
       created_at: '2026-12-02T00:00:00Z',
       text: '原始内容',
     }
+    if (url.pathname === '/api/projects/a/ask')
+      return respond({ answer: '只支持全额退款。', evidence: [record] })
     if (url.pathname === '/api/projects/a/records')
       return respond({ ...record, ...JSON.parse(String(options.body)) })
     const rule = {
@@ -149,7 +151,9 @@ test('待确认按页查询，比较历史和证据后仅批准目标版本', as
   const decision = requests.mock.calls.find(([url]) =>
     url.endsWith('/a/versions/v2/decision'),
   )
-  expect(JSON.parse(String(decision?.[1]?.body))).toEqual({ action: 'approve' })
+  expect(JSON.parse(String(decision?.[1]?.body))).toEqual({
+    action: 'approve',
+  })
 })
 
 test('未启用语义搜索时仅开放关键词搜索', async () => {
@@ -217,4 +221,25 @@ test('搜索方式随翻页保留，切换后回到首页，区分索引未完�
   expect(search).toHaveBeenLastCalledWith({ q: '退款', mode: 'semantic' })
   expect(screen.getByText('语义').getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByText('原始内容')).toBeTruthy()
+})
+
+test('用户主动提问后才请求 AI，并展示可追溯的原始记录', async () => {
+  const requests = server(true, () => ({
+    chat_enabled: true,
+    search_mode: 'keyword',
+  }))
+  const user = userEvent.setup()
+  history.replaceState({}, '', '/#/projects/a')
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'AI 问答' }))
+  await user.type(screen.getByLabelText('向当前项目提问'), '如何退款')
+  expect(requests.mock.calls.some(([url]) => url.endsWith('/ask'))).toBe(false)
+  await user.click(screen.getByRole('button', { name: '提问' }))
+  await screen.findByText('只支持全额退款。')
+  expect(screen.getAllByText('原始内容')).toHaveLength(2)
+  expect(screen.getAllByText('查看原文').at(-1)?.getAttribute('href')).toBe(
+    '#/projects/a/records/r1',
+  )
+  const post = requests.mock.calls.find(([url]) => url.endsWith('/ask'))
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({ question: '如何退款' })
 })

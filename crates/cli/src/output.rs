@@ -84,9 +84,16 @@ impl Matches {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct Answer {
+    answer: String,
+    evidence: Vec<Record>,
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Answer(Answer),
     Search(Matches),
     History(Vec<Version>),
     Record(Record),
@@ -95,6 +102,13 @@ pub enum Reply {
 impl Reply {
     pub fn link_evidence(&mut self, web: &str) -> Result<()> {
         let (versions, records): (&mut [Version], &mut [Record]) = match self {
+            Self::Answer(a) => {
+                ensure!(
+                    !a.evidence.is_empty() && !a.answer.trim().is_empty(),
+                    "Answer lacks original evidence"
+                );
+                (&mut [], &mut a.evidence)
+            }
             Self::Search(m) => (&mut m.versions, &mut m.records),
             Self::History(v) => (v, &mut []),
             Self::Record(r) => (&mut [], std::slice::from_mut(r)),
@@ -125,6 +139,10 @@ impl Display for Record {
 impl Display for Reply {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let (versions, records): (&[Version], &[Record]) = match self {
+            Self::Answer(a) => {
+                writeln!(f, "AI 参考回答（请核对原话）\n{}\n", a.answer)?;
+                (&[], &a.evidence)
+            }
             Self::Search(m) => {
                 m.summary(f)?;
                 (&m.versions, &m.records)

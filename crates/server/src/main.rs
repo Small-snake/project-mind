@@ -1,4 +1,5 @@
 mod auth;
+mod chat;
 mod embedding;
 mod indexer;
 mod knowledge;
@@ -70,6 +71,7 @@ fn routes(pool: PgPool, model: embedding::Provider) -> Router {
         .route("/records", post(knowledge::record))
         .route("/records/{id}", get(knowledge::source))
         .route("/search", get(search::search))
+        .route("/ask", post(chat::ask))
         .route(
             "/versions",
             get(knowledge::history).post(knowledge::propose),
@@ -92,6 +94,7 @@ fn routes(pool: PgPool, model: embedding::Provider) -> Router {
     Router::new().nest("/api",api)
         .fallback_service(ServeDir::new(std::env::var("WEB_ROOT").unwrap_or_else(|_|"/web".into())))
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")))
+        .layer(axum::Extension(chat::Chat::configure()))
         .layer(axum::Extension(model)).with_state(pool)
 }
 #[tokio::main]

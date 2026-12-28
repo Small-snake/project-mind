@@ -58,6 +58,8 @@ enum Command {
     },
     /// Search current and pending rules and original records
     Search(Search),
+    /// Ask the configured project model and return original evidence
+    Ask { question: String },
     /// Append a verbatim record
     Add {
         #[arg(required_unless_present = "stdin", conflicts_with = "stdin")]
@@ -166,6 +168,11 @@ impl Api {
     async fn execute(&self, action: Command) -> Result<Reply> {
         let base = &self.base;
         let request = match &action {
+            Command::Ask { question } => self
+                .http
+                .post(format!("{base}/ask"))
+                .timeout(Duration::from_secs(65))
+                .json(&serde_json::json!({"question":question})),
             Command::Search(search) => self.http.get(format!("{base}/search")).query(search),
             Command::History { title } => self
                 .http
@@ -196,6 +203,17 @@ impl Api {
             .await
             .map_err(reqwest::Error::without_url)?;
         let status = response.status();
+        if matches!(action, Command::Ask { .. }) && !status.is_success() {
+            anyhow::bail!(
+                "{}",
+                match status.as_u16() {
+                    403 => "AI 问答未启用或无权访问该项目",
+                    422 => "没有足够的原文依据，请用 pmind search 检索关键词",
+                    502 => "模型未返回可核对的答案，请用 pmind search 查原文",
+                    _ => "AI 问答失败，请检查项目配置、问题长度和凭据",
+                }
+            );
+        }
         ensure!(
             status.is_success(),
             "ProjectMind HTTP {status}. Check project binding, token and permissions."
@@ -206,6 +224,7 @@ impl Api {
                 matches.set_context(&search);
                 Reply::Search(matches)
             }
+            Command::Ask { .. } => Reply::Answer(response.json().await?),
             Command::History { .. } => Reply::History(response.json::<Vec<Version>>().await?),
             _ => Reply::Record(response.json::<Record>().await?),
         };

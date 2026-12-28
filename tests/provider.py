@@ -6,6 +6,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/chat/completions":
+            return self.chat(body)
         inputs = body["input"]
         if inputs == ["simulate failure"]:
             self.send_error(503)
@@ -29,6 +31,27 @@ class Provider(BaseHTTPRequestHandler):
         response = json.dumps(
             {"embeddings": [r["embedding"] for r in data]} if native else {"data": data[::-1]}
         ).encode()
+        self.reply(response)
+
+    def chat(self, body):
+        assert self.headers["Authorization"] == "Bearer test-chat-only"
+        assert body["model"] == "fixture-chat" and body["stream"] is False
+        assert [m["role"] for m in body["messages"]] == ["system", "user"]
+        prompt = json.loads(body["messages"][1]["content"])
+        assert "绝密" not in str(prompt["materials"])
+        assert prompt["materials"][0]["text"] == "  PM 确认用户注销账号后，历史订单仍然保留。\n"
+        answer = {"answer": "注销后保留订单。", "sources": [1]}
+        if "错误编号" in prompt["question"]:
+            answer["sources"] = [404]
+        if "不可用" in prompt["question"]:
+            self.send_error(503)
+            return
+        if "拒答" in prompt["question"]:
+            answer["sources"] = []
+        content = json.dumps(answer, ensure_ascii=False)
+        self.reply(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+    def reply(self, response):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()

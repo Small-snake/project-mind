@@ -2,11 +2,13 @@
 # Each test gets a fresh database and a port selected by Docker.
 set -eu
 cd "$(dirname "$0")/.."
+sh tests/check-cline.sh
 export COMPOSE_PROJECT_NAME="pmindcheck-$(openssl rand -hex 6)"
 export POSTGRES_PASSWORD=$(openssl rand -hex 32)
 export APP_PASSWORD=$(openssl rand -hex 32)
 export PMIND_SETUP_SECRET=$(openssl rand -hex 32)
 export COMPOSE_FILE=compose.yaml PMIND_EMBED_URL="" PMIND_EMBED_PROJECTS="" PMIND_EMBED_KEY=""
+export PMIND_CHAT_PROJECTS="" PMIND_CHAT_BASE_URL="" PMIND_CHAT_KEY="" PMIND_CHAT_MODEL=""
 export PMIND_PORT=0
 export PMIND_DB=pmind
 export PMIND_IMAGE=${PMIND_TEST_IMAGE:-projectmind:dev}

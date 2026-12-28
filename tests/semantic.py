@@ -41,7 +41,7 @@ if __name__ == "__main__":
     other = "/projects/" + request("/projects", {"name": "酒店"})["id"]
     raw = "  PM 确认用户注销账号后，历史订单仍然保留。\n"
     query = "删除账户后还能查到购买记录吗"
-    foreign = request(other + "/records", {"text": query})
+    foreign = request(other + "/records", {"text": query + " 绝密"})
     record = request(project + "/records", {"text": raw, "source": "需求评审会"})
     assert record["text"] == raw and record["source"] == "需求评审会"
     assert request(project + "/records/" + record["id"]) == record
@@ -54,7 +54,7 @@ if __name__ == "__main__":
         data = search(query, mode)
         assert data["search_mode"] == mode and data["semantic_status"] == "ready"
         assert data["records"][0] == record
-        assert all(r["text"] != query for r in data["records"])
+        assert all(r["id"] != foreign["id"] for r in data["records"])
         assert data["versions"][0]["evidence"] == [record]
         print(mode, "matched source verbatim:", repr(data["records"][0]["text"]))
     assert search("历史订单")["records"][0] == record
@@ -83,3 +83,34 @@ if __name__ == "__main__":
         assert invalid["search_mode"] == "keyword" and invalid["semantic_status"] == "unavailable"
         assert search(query)["records"][0] == record
         print("PASS provider outage, invalid response, recovery and keyword bypass")
+        if os.environ.get("PMIND_FIXTURE_PATH") == "/api/embed":
+            import subprocess
+
+            def ask_denied(path, text, code):
+                try:
+                    request(path + "/ask", {"question": text})
+                except HTTPError as err:
+                    with err:
+                        assert err.code == code, err.code
+                else:
+                    raise AssertionError("unexpected answer")
+
+            assert not search("")["chat_enabled"]
+            ask_denied(project, query, 403)
+            os.environ["PMIND_CHAT_PROJECTS"] = project.split("/")[-1]
+            subprocess.run(["docker", "compose", "up", "-d", "--no-build", "--timeout", "1", "app"], check=True)
+            base = "http://" + subprocess.check_output(
+                ["docker", "compose", "port", "app", "8080"], text=True).strip() + "/api"
+            subprocess.run(["curl", "-fsS", "--retry-all-errors", "--retry", "10", "--retry-delay", "1",
+                            base + "/status"], check=True)
+            assert search("")["chat_enabled"]
+            ask_denied(other, query, 403)
+            ask_denied(project, "购买记录错误编号", 502)
+            ask_denied(project, "购买记录不可用", 502)
+            ask_denied(project, "购买记录拒答", 422)
+            lookup = request(project + "/tokens", {"name":"qa", "write":False})["token"]
+            token = lookup
+            ask_denied(other, query, 403)
+            result = request(project + "/ask", {"question": query})
+            assert result == {"answer":"注销后保留订单。", "evidence":[record]}
+            print("PASS opt-in chat, exact quote, restricted project, invalid citations and outage")

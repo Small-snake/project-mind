@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   BookOpen,
+  MessagesSquare,
   History,
   Plus,
   Search,
@@ -88,6 +89,7 @@ function Rule({
 
 type Panel =
   | { type: 'capture' }
+  | { type: 'ask' }
   | { type: 'edit'; record?: Source; title?: string }
   | { type: 'history'; title: string; candidate?: Version }
 type FormProps = {
@@ -95,6 +97,69 @@ type FormProps = {
   close: () => void
   done: (message: string) => void
   maintainer: boolean
+}
+
+function Ask({
+  base,
+  close,
+  initial,
+}: Pick<FormProps, 'base' | 'close'> & { initial: string }) {
+  const [question, setQuestion] = useState(initial)
+  const [result, setResult] = useState<{
+    answer: string
+    evidence: Source[]
+  }>()
+  const { busy, error, run } = useAction()
+  return (
+    <Modal title="AI 问答" close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          setResult(undefined)
+          run(async () => {
+            const data = await api<{ answer: string; evidence: Source[] }>(
+              base + '/ask',
+              { question: question.trim() },
+            )
+            if (!data.evidence?.length || !data.answer?.trim())
+              throw Error('没有可核对的原文依据。')
+            setResult(data)
+          })
+        }}
+      >
+        <label>
+          向当前项目提问
+          <textarea
+            rows={3}
+            required
+            disabled={busy}
+            value={question}
+            placeholder="例如，用户注销账号后还能查到历史订单吗？"
+            onChange={(e) => {
+              setQuestion(e.target.value)
+              setResult(undefined)
+            }}
+          />
+        </label>
+        <small>
+          提问后，问题和当前项目的相关资料将发送给管理员配置的模型。
+        </small>
+        <button className="primary" disabled={busy || !question.trim()}>
+          {busy ? '正在查找依据…' : '提问'}
+        </button>
+        <ErrorText message={error} />
+      </form>
+      {result && (
+        <section aria-label="回答与原文">
+          <h3 className="sub">AI 参考回答 · 请核对原话</h3>
+          <div className="text">{result.answer}</div>
+          {result.evidence.map((r) => (
+            <Evidence key={r.id} record={r} base={base} />
+          ))}
+        </section>
+      )}
+    </Modal>
+  )
 }
 
 function Capture({
@@ -478,6 +543,7 @@ export function Knowledge({
   const { input, query, offset, move, submit } = useSearchInput()
   const [mode, setMode] = useState<SearchMode>()
   const [filter, setFilter] = useState('全部')
+  const [chatEnabled, setChatEnabled] = useState(false)
   const maintainer = project.role === 'maintainer'
   const write = maintainer || project.role === 'contributor'
   const source = useGet<Source>(
@@ -489,6 +555,9 @@ export function Knowledge({
       : resultsPath(base, query, offset, review ? 'keyword' : mode, review),
     rev,
   )
+  useEffect(() => {
+    if (data) setChatEnabled(!!data.chat_enabled)
+  }, [data])
   const versions =
     data?.versions.filter((v) =>
       review ? v.state === 'pending' : filter !== '原话',
@@ -526,19 +595,29 @@ export function Knowledge({
     <section>
       <header>
         <h1>{review ? '待确认' : sourceId ? '原始记录' : '知识库'}</h1>
-        {!review && !sourceId && write && (
+        {!review && !sourceId && (write || chatEnabled) && (
           <div className="row">
-            <button onClick={() => show({ type: 'edit' })}>
-              <Plus />
-              新建规则
-            </button>
-            <button
-              className="primary"
-              onClick={() => show({ type: 'capture' })}
-            >
-              <Quote />
-              记录原话
-            </button>
+            {chatEnabled && (
+              <button onClick={() => show({ type: 'ask' })}>
+                <MessagesSquare />
+                AI 问答
+              </button>
+            )}
+            {write && (
+              <>
+                <button onClick={() => show({ type: 'edit' })}>
+                  <Plus />
+                  新建规则
+                </button>
+                <button
+                  className="primary"
+                  onClick={() => show({ type: 'capture' })}
+                >
+                  <Quote />
+                  记录原话
+                </button>
+              </>
+            )}
           </div>
         )}
       </header>
@@ -700,6 +779,9 @@ export function Knowledge({
             more={data?.more}
           />
         </>
+      )}
+      {panel?.type === 'ask' && (
+        <Ask base={base} close={form.close} initial={input.value} />
       )}
       {panel?.type === 'capture' && (
         <Capture

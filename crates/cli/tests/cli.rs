@@ -385,3 +385,37 @@ fn search_without_options_preserves_legacy_query_and_reply() {
     );
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), reply);
 }
+
+#[test]
+fn ask_returns_only_answers_with_original_sources() {
+    let (dir, server, h) = fixture(
+        "200 OK",
+        json!({"answer":"仅限全额退款","evidence":[record()]}),
+    );
+    let out = cli(&dir, &server)
+        .args(["ask", "如何退款", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let (head, body) = h.join().unwrap();
+    assert!(head.starts_with(&format!("POST /api/projects/{PID}/ask ")));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"question":"如何退款"})
+    );
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["evidence"][0]["text"], RAW);
+    assert_eq!(
+        reply["evidence"][0]["url"],
+        format!("{server}/#/projects/{PID}/records/{RID}")
+    );
+    let (dir, server, _) = fixture("200 OK", json!({"answer":"无依据","evidence":[]}));
+    assert!(
+        !cli(&dir, &server)
+            .args(["ask", "退款"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}

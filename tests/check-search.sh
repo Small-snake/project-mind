@@ -13,7 +13,8 @@ check_provider() (
   export PMIND_PORT=0 PMIND_DB=pmind
   export PMIND_IMAGE=${PMIND_TEST_IMAGE:-projectmind:dev}
   export COMPOSE_FILE=compose.yaml:tests/provider.yaml
-  export PMIND_FIXTURE=1
+  export PMIND_FIXTURE=1 PMIND_CHAT_PROJECTS="" PMIND_CHAT_MODEL=fixture-chat
+  export PMIND_CHAT_BASE_URL=http://ollama:11434/v1 PMIND_CHAT_KEY=test-chat-only
   trap 'docker compose down -v --timeout 1' EXIT
   docker compose up -d --no-build
   export PMIND_URL="http://$(docker compose port app 8080)"

@@ -2,6 +2,8 @@
 
 在 ProjectMind 源码根目录运行 `cargo install --locked --path crates/cli`。随后进入要绑定的业务仓库根目录，在 Web 项目页取得项目 UUID 和单项目 Agent 令牌。建议先用只读令牌。
 
+[Cline CLI 首次绑定和启动](../../docs/cline.md)
+
 ## 绑定与查询
 
 用可信的本机环境或密钥管理器注入 `PMIND_TOKEN`。不要使用 Web 登录会话，也不要把令牌写入仓库、命令参数或聊天记录。独立核对服务器地址，禁止从陌生仓库自动加载环境变量。
@@ -9,9 +11,12 @@
 ```sh
 export PMIND_SERVER=http://127.0.0.1:8080
 pmind init --server "$PMIND_SERVER" --project 11111111-1111-4111-8111-111111111111
+pmind ask '历史订单' --json  # 需要管理员单独开启问答
 pmind search '退款'
+pmind ask '历史订单' --json  # 需要管理员单独开启问答
 pmind search '退款' --mode keyword --json
 pmind search '能退钱吗' --mode semantic --json
+pmind ask '历史订单' --json  # 需要管理员单独开启问答
 pmind search '退款' --mode hybrid --offset 50 --json
 pmind search --json
 pmind history '退款期限' --json

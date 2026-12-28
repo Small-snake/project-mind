@@ -6,7 +6,7 @@ JSON, UTF-8. Prefix /api. Errors non-2xx {"error":"..."}. IDs opaque UUID string
 - GET /me -> {username,admin:bool,projects:[{id,name,role}]} role "maintainer","contributor","reader" or "none" (only admin can see name of non-member projects)
 - POST /users {username,password} admin provisions a user -> {}
 - POST /projects {name} admin -> {id,name,role}
-Below prefix /api/projects/{pid}. Session or single-project bearer token. Agent tokens only search, records GET, versions GET and optional records POST.
+Below prefix /api/projects/{pid}. Session or single-project bearer token. Agent tokens allow search, project-enabled Q&A, records GET, versions GET and optional records POST.
 - GET /members -> [{username,role}] maintainer
 - POST /members {username,role} role none to remove -> {} (admin may also self-join)
 - GET /tokens -> [{id,name,write:bool}] personal
@@ -14,7 +14,8 @@ Below prefix /api/projects/{pid}. Session or single-project bearer token. Agent 
 - DELETE /tokens/{id} -> {}
 - POST /records {text:string,source?:string} -> Record {id,text,source,author,created_at}. Source free label default "手动记录". Preserve text exactly.
 - GET /records/{id} -> Record
-- GET /search?q=... -> {records:Record[],versions:Version[]} more:boolean included for pagination. offset=N applies independently to both lists (page size 50), state=pending returns only pending versions. q optional, empty most recent. Optional mode=keyword|semantic|hybrid, see [search](search.md). Response adds search_mode (actual mode), semantic_status (disabled|indexing|ready|unavailable). Includes active and pending only. Search matches title, body or original.
+- GET /search?q=... -> {records:Record[],versions:Version[],chat_enabled:boolean} more:boolean included for pagination. offset=N applies independently to both lists (page size 50), state=pending returns only pending versions. q optional, empty most recent. Optional mode=keyword|semantic|hybrid, see [search](search.md). Response adds search_mode (actual mode), semantic_status (disabled|indexing|ready|unavailable). Includes active and pending only. Search matches title, body or original.
+- POST /ask {question:string} -> {answer:string,evidence:Record[]}. Available only to members and their scoped tokens when the project is explicitly enabled. The question is limited to 512 UTF-8 bytes. The API returns 403 if disabled or forbidden, 409 if the rule changed during inference, 422 without usable evidence and 502 for an invalid or unavailable model response. See [configuration](cline.md).
 - Version {id,title,body,state,author,created_at,evidence:Record[]} state active|pending|superseded|rejected. Title is rule key within project.
 - GET /versions?title=... -> Version[] history incl superseded and rejected, exact title
 - POST /versions {title,body,record_ids:string[],publish:bool} -> Version. publish true maintainer only, new title only. Corrections same title as active submit pending then decide.
