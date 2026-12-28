@@ -1,3 +1,4 @@
+mod device;
 mod mcp;
 mod output;
 
@@ -49,12 +50,23 @@ struct Search {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create a binding in this directory without storing a token
+    /// Log in to ProjectMind using the system credential store
+    Login {
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Forget managed workspaces and revoke credentials
+    Logout,
+    /// Show the workspace selected for this directory
+    Status,
+    /// Choose a project, or pass both flags for legacy binding
     Init {
         #[arg(long)]
-        server: String,
+        server: Option<String>,
+        #[arg(long, requires = "server", conflicts_with = "allow_add")]
+        project: Option<Uuid>,
         #[arg(long)]
-        project: Uuid,
+        allow_add: bool,
     },
     /// Search current and pending rules and original records
     Search(Search),
@@ -132,7 +144,11 @@ struct Api {
 }
 
 impl Api {
-    fn load() -> Result<Self> {
+    fn load(write: bool) -> Result<Self> {
+        if env::var_os("PMIND_TOKEN").is_none() && env::var_os("PMIND_SERVER").is_none() {
+            return device::bound(write)?.context("请在业务仓库运行 pmind init");
+        }
+
         let directory = fs::symlink_metadata(".projectmind")
             .context("Run pmind init in this directory first")?;
         let file = fs::symlink_metadata(CONFIG).context("Missing .projectmind/config.toml")?;
@@ -153,6 +169,9 @@ impl Api {
         );
         let token =
             env::var("PMIND_TOKEN").context("Set PMIND_TOKEN to a single-project agent token")?;
+        Self::new(trusted, binding.project, token)
+    }
+    fn new(trusted: String, project: Uuid, token: String) -> Result<Self> {
         ensure!(!token.trim().is_empty(), "Empty PMIND_TOKEN");
         let http = Client::builder()
             .timeout(Duration::from_secs(20))
@@ -160,8 +179,8 @@ impl Api {
             .build()?;
         Ok(Self {
             http,
-            base: format!("{trusted}/api/projects/{}", binding.project),
-            web: format!("{trusted}/#/projects/{}/records", binding.project),
+            base: format!("{trusted}/api/projects/{project}"),
+            web: format!("{trusted}/#/projects/{project}/records"),
             token,
         })
     }
@@ -207,6 +226,7 @@ impl Api {
             anyhow::bail!(
                 "{}",
                 match status.as_u16() {
+                    401 => "授权已过期，请重新运行 pmind init",
                     403 => "AI 问答未启用或无权访问该项目",
                     422 => "没有足够的原文依据，请用 pmind search 检索关键词",
                     502 => "模型未返回可核对的答案，请用 pmind search 查原文",
@@ -214,6 +234,10 @@ impl Api {
                 }
             );
         }
+        ensure!(
+            status.as_u16() != 401,
+            "ProjectMind HTTP {status}. 凭据失效，请重新运行 pmind init 或更新令牌。"
+        );
         ensure!(
             status.is_success(),
             "ProjectMind HTTP {status}. Check project binding, token and permissions."
@@ -237,10 +261,22 @@ impl Api {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Init { server, project } => Binding::init(server, project),
-        Command::Mcp { allow_add } => mcp::serve(Api::load()?, allow_add).await,
+        Command::Login { server } => device::login(server).await,
+        Command::Logout => device::logout().await,
+        Command::Status => device::status(),
+        Command::Init {
+            server: Some(server),
+            project: Some(project),
+            ..
+        } => Binding::init(server, project),
+        Command::Init {
+            server, allow_add, ..
+        } => device::init(server, allow_add).await,
+        Command::Mcp { allow_add } => mcp::serve(Api::load(allow_add)?, allow_add).await,
         command => {
-            let result = Api::load()?.execute(command).await?;
+            let result = Api::load(matches!(command, Command::Add { .. }))?
+                .execute(command)
+                .await?;
             if cli.json {
                 println!("{}", serde_json::to_string(&result)?);
             } else {

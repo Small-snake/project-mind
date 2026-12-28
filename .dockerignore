@@ -10,3 +10,5 @@
 **/dist
 **/.env*
 **/.npmrc
+
+!scripts/setup-code.sh

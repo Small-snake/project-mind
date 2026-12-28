@@ -6,24 +6,23 @@
 
 ## 1. 选择一种部署方式
 
-在服务器上准备 Git、Docker（含 Compose v2）、POSIX Shell 和 OpenSSL。首次构建需要能访问 GitHub、Docker 镜像仓库、npm 和 Rust 依赖仓库。本地语义检索还需要下载 Ollama 模型。
+在服务器上准备 Git、Docker（含 Compose v2），本地语义检索脚本还需要 POSIX Shell。首次构建需要能访问 GitHub、Docker 镜像仓库、npm 和 Rust 依赖仓库。本地语义检索还需要下载 Ollama 模型。
 
 ```sh
 git clone https://github.com/Small-snake/project-mind.git
 cd project-mind
 ```
 
-**推荐使用本地语义检索**，同时支持关键词、语义和混合搜索。项目文本在本机计算向量，无需云端密钥。
+**本地语义检索**，同时支持关键词、语义和混合搜索。项目文本在本机计算向量，无需云端密钥。
 
 ```sh
 sh scripts/local-search.sh
 ```
 
-**如果只需要关键词检索**，首次部署时改用以下两条命令，跳过模型下载。
+**如果只需要关键词检索**，首次部署时运行以下命令，跳过模型下载。
 
 ```sh
-sh scripts/configure.sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 检查服务状态。首次启动成功且还没创建管理员时，接口返回 `{"initialized":false}`。
@@ -33,11 +32,11 @@ docker compose ps
 curl -fsS http://127.0.0.1:8080/api/status
 ```
 
-如果 8080 已占用，先执行 `sh scripts/configure.sh`，在 `.env` 中修改 `PMIND_PORT`，再运行所选的部署命令。后面的地址和代理端口也要一起改。
+如果 8080 已占用，在部署目录的 `.env` 中设置 `PMIND_PORT=8081`（文件不存在时新建），再运行所选的部署命令。后面的地址和代理端口也要一起改。
 
 ## 2. 创建管理员并开放内网访问
 
-先由部署者在服务器本机打开 [初始化页面](http://127.0.0.1:8080)，从 `.env` 读取 `PMIND_SETUP_SECRET`，创建首个管理员。没有桌面的服务器可以从自己的电脑建立临时 SSH 隧道，将下方用户名和主机名换成实际值。
+先由部署者在服务器本机打开 [初始化页面](http://127.0.0.1:8080)，执行 `docker compose exec app setup-code` 获取初始化密钥，创建首个管理员。没有桌面的服务器可以从自己的电脑建立临时 SSH 隧道，将下方用户名和主机名换成实际值。
 
 ```sh
 ssh -N -L 18080:127.0.0.1:8080 user@your-server
@@ -61,7 +60,7 @@ ssh -N -L 18080:127.0.0.1:8080 user@your-server
 
 上线前用普通账号完成[两账号隔离验证](README.md#用两个账号验证隔离)。系统管理员可查看所有项目名称，并能以维护者身份加入项目，不适合用来模拟普通成员。
 
-有自己的模型服务时，参考 [Cline CLI 和网页 AI 问答配置](docs/cline.md)。开发者的项目令牌与模型 API Key 分开管理。
+有自己的模型服务时，参考 [网页 AI 问答配置](docs/chat.md)。开发者的项目令牌与模型 API Key 分开管理。
 
 ## 4. 重启、备份与更新
 
@@ -74,7 +73,7 @@ ssh -N -L 18080:127.0.0.1:8080 user@your-server
 | 停止并保留数据 | `docker compose down` |
 | 重新启动 | `docker compose up -d` |
 
-本地语义版更新前，先备份所有项目。保留原来的 `.env` 和数据库卷。
+本地语义版更新前，先备份所有项目。保留原来的 `.env` 及所有数据卷。自动生成的应用凭据位于 `bootstrap` 卷，网页填写的模型设置位于 `settings` 卷。已有部署继续使用原有凭据。
 
 ```sh
 sh scripts/backup.sh "$HOME/projectmind-$(date +%Y%m%d-%H%M%S).dump" &&

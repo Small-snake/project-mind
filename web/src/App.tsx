@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  Settings2,
   ArrowRight,
   FolderOpen,
   Plus,
@@ -23,6 +24,7 @@ import {
 } from './api'
 import { Brand, ErrorText, LayersArt, Loading, Modal, CopyText } from './ui'
 import { Knowledge } from './Knowledge'
+import { ChatSettings } from './ChatSettings'
 import { Settings } from './Settings'
 
 function Credentials({
@@ -107,6 +109,12 @@ function Login({ setup, done }: { setup: boolean; done: () => void }) {
               ? '创建首个管理员账号，开始管理项目和成员。'
               : '使用管理员为你分配的账号登录。'}
           </p>
+          {setup && (
+            <p>
+              在部署机器执行 <code>docker compose exec app setup-code</code>{' '}
+              获取密钥。
+            </p>
+          )}
           <Credentials setup={setup} />
           <ErrorText message={error} />
           <button className="primary" disabled={busy}>
@@ -278,6 +286,12 @@ function Workspace({
               全部项目
             </a>
           )}
+          {me.admin && !project && (
+            <button onClick={() => setCreate('chat')}>
+              <Settings2 />
+              模型设置
+            </button>
+          )}
           {me.admin && (
             <button onClick={() => setCreate('user')}>
               <UserPlus />
@@ -390,7 +404,10 @@ function Workspace({
           </>
         )}
       </main>
-      {create && (
+      {create === 'chat' && me.admin && (
+        <ChatSettings projects={me.projects} close={() => setCreate('')} />
+      )}
+      {(create === 'user' || create === 'project') && (
         <Create
           project={create === 'project'}
           close={() => setCreate('')}

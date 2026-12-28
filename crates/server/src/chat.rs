@@ -2,14 +2,13 @@
 use super::*;
 use axum::Extension;
 use reqwest::{Client, Url};
-use std::{collections::HashSet, env, sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
-pub type Provider = Option<Arc<Chat>>;
+use chat_settings::{Provider, Settings};
 pub struct Chat {
     endpoint: Url,
     model: String,
     key: String,
-    projects: HashSet<Uuid>,
     client: Client,
 }
 #[derive(Deserialize)]
@@ -56,40 +55,33 @@ fn endpoint(base: &str) -> Option<Url> {
 }
 
 impl Chat {
-    pub fn configure() -> Provider {
-        let get = |key| env::var(key).unwrap_or_default();
-        let list = get("PMIND_CHAT_PROJECTS");
-        if list.trim().is_empty() {
-            return None;
+    pub fn build(s: &Settings) -> Result<Option<Arc<Self>>, Error> {
+        let key = s.key.clone().unwrap_or_default();
+        if key.len() > 4096 || key.chars().any(char::is_control) {
+            return Err(bad("请检查模型密钥"));
         }
-        let projects = list
-            .split(',')
-            .map(|s| {
-                s.trim()
-                    .parse()
-                    .expect("PMIND_CHAT_PROJECTS requires explicit project UUIDs")
-            })
-            .collect();
-        let model = get("PMIND_CHAT_MODEL");
-        assert!(!model.trim().is_empty(), "set PMIND_CHAT_MODEL");
-        let endpoint = endpoint(&get("PMIND_CHAT_BASE_URL"))
-            .expect("set PMIND_CHAT_BASE_URL to an HTTPS API base URL or local endpoint");
+        if s.projects.is_empty() && s.base_url.is_empty() && s.model.is_empty() && key.is_empty() {
+            return Ok(None);
+        }
+        let model = label(&s.model)?.to_owned();
+        let endpoint = endpoint(&s.base_url).ok_or(bad(
+            "请使用 HTTPS API 地址或本机模型地址，地址中不能包含凭据或查询参数",
+        ))?;
+        if s.projects.is_empty() {
+            return Ok(None);
+        }
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(45))
             .build()
-            .unwrap();
-        Some(Arc::new(Self {
+            .map_err(|_| INTERNAL)?;
+        Ok(Some(Arc::new(Self {
             endpoint,
-            projects,
             model,
-            key: get("PMIND_CHAT_KEY"),
+            key,
             client,
-        }))
-    }
-    pub fn enabled(&self, pid: Uuid) -> bool {
-        self.projects.contains(&pid)
+        })))
     }
     async fn complete(&self, question: &str, materials: &[Value]) -> Result<Completion, Error> {
         let data = json!({"question":question,"materials":materials});
@@ -151,7 +143,7 @@ fn cited(completion: Completion, records: &[Value]) -> Result<Value, Error> {
 
 pub async fn ask(
     State(pool): State<PgPool>,
-    Extension(chat): Extension<Provider>,
+    Extension(provider): Extension<Provider>,
     Extension(model): Extension<embedding::Provider>,
     h: HeaderMap,
     Path(pid): Path<Uuid>,
@@ -162,8 +154,8 @@ pub async fn ask(
         return Err(bad("请填写问题"));
     }
     let auth = projects::scope(&pool, &h, pid).await?;
-    let chat = chat
-        .filter(|c| c.enabled(pid))
+    let chat = provider
+        .get(pid)
         .ok_or(Error(StatusCode::FORBIDDEN, "本项目未启用 AI 问答"))?;
     auth.tx.rollback().await?;
     let (notes, versions) =
@@ -216,7 +208,15 @@ pub async fn ask(
     if records.is_empty() {
         return Err(EMPTY);
     }
+    let current = || {
+        if !provider.get(pid).is_some_and(|c| Arc::ptr_eq(&chat, &c)) {
+            return Err(Error(StatusCode::CONFLICT, "模型配置已更新，请重新提问"));
+        }
+        Ok(())
+    };
+    current()?;
     let reply = chat.complete(question, &materials).await?;
+    current()?;
     // Access may have changed during the model request.
     let mut auth = projects::scope(&pool, &h, pid).await?;
     if !active.is_empty() {

@@ -21,6 +21,8 @@ FROM debian:bookworm-slim
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /usr/local/bin/pmind* /usr/local/bin/
 COPY --from=frontend /src/dist /web
+RUN install -d -m 0700 -o 65532 -g 65532 /var/lib/pmind
+COPY --chmod=755 scripts/setup-code.sh /usr/local/bin/setup-code
 USER 65532:65532
 EXPOSE 8080
 CMD ["pmind-server"]

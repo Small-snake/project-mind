@@ -34,6 +34,14 @@ function server(
       return new Response('{}', { status: 401 })
     if (url.pathname === '/api/me')
       return respond({ username: 'alice', admin: true, projects })
+    if (url.pathname === '/api/settings/chat')
+      return respond({
+        base_url: 'https://ai.company.test/v1',
+        model: 'team',
+        has_key: true,
+        projects: ['a'],
+        managed: false,
+      })
     const record = {
       id: 'r1',
       author: 'alice',
@@ -242,4 +250,25 @@ test('用户主动提问后才请求 AI，并展示可追溯的原始记录', as
   )
   const post = requests.mock.calls.find(([url]) => url.endsWith('/ask'))
   expect(JSON.parse(String(post?.[1]?.body))).toEqual({ question: '如何退款' })
+})
+
+test('管理员通过项目名称变更问答范围，保留已设置密钥', async () => {
+  const requests = server()
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: '模型设置' }))
+  const first = await screen.findByRole('checkbox', { name: '商城' })
+  expect((first as HTMLInputElement).checked).toBe(true)
+  await user.click(first)
+  await user.click(screen.getByRole('checkbox', { name: '库存' }))
+  await user.click(screen.getByRole('button', { name: '保存设置' }))
+  await screen.findByText(/设置已保存/)
+  const saved = requests.mock.calls.find(
+    ([url, opts]) => url === '/api/settings/chat' && opts?.method === 'POST',
+  )
+  expect(JSON.parse(String(saved?.[1]?.body))).toEqual({
+    base_url: 'https://ai.company.test/v1',
+    model: 'team',
+    projects: ['b'],
+  })
 })

@@ -16,12 +16,17 @@ Stop writes before cutover. Set `PMIND_DB=restored_pmind` in the local .env file
 
 切换前暂停写入。在 .env 增加 `PMIND_DB=restored_pmind` 后执行上述重建应用命令，验证登录、历史和证据并重新签发令牌。恢复写入前可改回原库 pmind 并重建应用。初始化 SQL 仅在空卷上运行。
 
+## 持久化配置
+
+数据库备份不包含模型配置、初始化密钥或数据库角色密码。保留已有的 `.env`、`pgdata`、`bootstrap`、`settings` 卷。自动部署的应用密码保存在 `bootstrap` 卷，已初始化实例请勿重新生成数据库密码。数据库管理员可在部署机通过 `docker compose exec db psql -U postgres -d pmind` 进入本地管理会话。
+
+网页保存的模型密钥在 `settings` 卷的 `chat.json` 内以明文存储。限制 Docker 和卷备份的访问权限。迁移到全新环境可以只恢复数据库备份，然后重新配置模型并核对允许提问的项目。
+
 ## Verification / 验证
 
 ```sh
 cargo test --workspace --locked
 (cd web && npm ci && npm test && npm run build)
-sh scripts/configure.sh
 docker compose build app
 sh tests/check.sh
 sh tests/check-search.sh

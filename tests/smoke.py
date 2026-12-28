@@ -70,6 +70,9 @@ class ProjectMindSmoke(unittest.TestCase):
         # The issuer can access both projects, but the token can access only one.
         key = api(shop + "/tokens", admin, {"name": "lookup", "write": False})
         lookup = key["token"]
+        for unauthorized in [writer, reader, lookup]:
+            api("/settings/chat", unauthorized, denied=True)
+            api("/settings/chat", unauthorized, {"base_url": "", "model": "", "projects": []}, denied=True)
         api(hotel + "/search", lookup, denied=True)
         api(shop + "/records", lookup, {"text": "forbidden"}, denied=True)
         append = api(shop + "/tokens", writer, {"name": "capture", "write": True})["token"]

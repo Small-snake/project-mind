@@ -28,13 +28,13 @@ struct Matches {
 pub async fn search(
     State(pool): State<PgPool>,
     Extension(provider): Extension<Provider>,
-    Extension(chat): Extension<chat::Provider>,
+    Extension(chat): Extension<chat_settings::Provider>,
     h: HeaderMap,
     Path(pid): Path<Uuid>,
     Query(query): Query<Search>,
 ) -> Api {
     let mut result = retrieve(&pool, provider, &h, pid, query).await?;
-    result.chat_enabled = chat.is_some_and(|c| c.enabled(pid));
+    result.chat_enabled = chat.get(pid).is_some();
     Ok(Json(json!(result)))
 }
 

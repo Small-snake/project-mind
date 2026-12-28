@@ -97,12 +97,50 @@ if __name__ == "__main__":
 
             assert not search("")["chat_enabled"]
             ask_denied(project, query, 403)
-            os.environ["PMIND_CHAT_PROJECTS"] = project.split("/")[-1]
+            settings = "/settings/chat"
+            pid = project.split("/")[-1]
+            payload = dict(base_url=os.environ["PMIND_CHAT_BASE_URL"],
+                           model=os.environ["PMIND_CHAT_MODEL"], projects=[pid])
+            assert not request(settings)["has_key"]
+            request(settings, dict(payload, key=os.environ["PMIND_CHAT_KEY"]))
+            assert request(settings) == dict(payload, has_key=True, managed=False)
+            for invalid in [dict(base_url="https://other.test/v1"),
+                            dict(base_url="http://other.test/v1", key=""),
+                            dict(projects=["11111111-1111-4111-8111-111111111111"])]:
+                try:
+                    request(settings, {**payload, **invalid})
+                except HTTPError as error:
+                    with error:
+                        assert error.code == 400
+                else:
+                    raise AssertionError("invalid provider settings accepted")
+            assert search("")["chat_enabled"]
+            ask_denied(other, query, 403)
+            request(settings, dict(payload, projects=[]))
+            ask_denied(project, query, 403)
+            request(settings, payload)
+            subprocess.run(["docker", "compose", "up", "-d", "--force-recreate", "--no-deps", "--no-build", "--timeout", "1", "app"], check=True)
+            def refresh_address():
+                global base
+                base = "http://" + subprocess.check_output(
+                    ["docker", "compose", "port", "app", "8080"], text=True).strip() + "/api"
+                subprocess.run(["curl", "-fsS", "--retry-all-errors", "--retry", "10", "--retry-delay", "1",
+                                base + "/status"], check=True)
+            refresh_address()
+            assert request(settings) == dict(payload, has_key=True, managed=False)
+            assert request(project + "/ask", {"question": query})["evidence"] == [record]
+            print("PASS admin model settings, redaction, project opt-in, key protection and persistence")
+            os.environ["PMIND_CHAT_PROJECTS"] = pid
             subprocess.run(["docker", "compose", "up", "-d", "--no-build", "--timeout", "1", "app"], check=True)
-            base = "http://" + subprocess.check_output(
-                ["docker", "compose", "port", "app", "8080"], text=True).strip() + "/api"
-            subprocess.run(["curl", "-fsS", "--retry-all-errors", "--retry", "10", "--retry-delay", "1",
-                            base + "/status"], check=True)
+            refresh_address()
+            assert request(settings) == dict(payload, has_key=True, managed=True)
+            try:
+                request(settings, payload)
+            except HTTPError as error:
+                with error:
+                    assert error.code == 403
+            else:
+                raise AssertionError("environment configuration was overridden")
             assert search("")["chat_enabled"]
             ask_denied(other, query, 403)
             ask_denied(project, "购买记录错误编号", 502)

@@ -6,19 +6,19 @@ Keep requirements, business rules and original discussions on one internal site.
 
 [简体中文](README.md) · [Search settings](docs/search.md) · [CLI & MCP](crates/cli/README.md) · [HTTP API](docs/api.md) · [Apache-2.0](LICENSE)
 
-## Deploy with one script
+## Deploy with Docker
 
-On the host, install Git, Docker with Compose v2, a POSIX shell and OpenSSL. Run these commands once for the whole team.
+On the host, install Git and Docker with Compose v2. Run these commands once for the whole team.
 
 ```sh
 git clone https://github.com/Small-snake/project-mind.git
 cd project-mind
-sh scripts/local-search.sh
+docker compose up -d
 ```
 
-The script generates local credentials, starts PostgreSQL, builds the web app and API, and downloads a local embedding model of about 639 MB. The first run needs internet access. The model runs locally without an API key. No host installation of Rust, Node.js or PostgreSQL is required.
+Compose creates credentials, starts PostgreSQL and builds the application. The first build requires internet access. Keyword search is available immediately without any model or API key.
 
-1. Open [localhost:8080](http://127.0.0.1:8080) on the host. Use `PMIND_SETUP_SECRET` from the private `.env` file to create the first administrator.
+1. Open [localhost:8080](http://127.0.0.1:8080) on the host. Run `docker compose exec app setup-code` and use its output to create the first administrator.
 2. Choose **新建项目** (New project) for each project and **创建用户** (Create user) for each teammate. The web UI is currently in Chinese.
 3. In each project, choose **项目成员 → 添加成员** (Project members → Add member). Enter an existing username and choose a role. New team accounts have no project access until assigned.
 
@@ -49,14 +49,12 @@ Members of a project share its knowledge. System administrators can see all proj
 
 Keyword, semantic and hybrid search follow the same permissions. Rules link back to original records with author, timestamp and source. ProjectMind retrieves evidence. Third-party AI clients control what they quote and send to their models.
 
-## Connect a coding agent
+## Optional CLI, search and AI answers
 
-From your business repository, run `sh ~/project-mind/scripts/cline.sh` if the checkout is at that path. The launcher prompts for the server, project ID and token. It enables read-only ProjectMind tools for one Cline CLI session. Use a company-approved model because Cline can send retrieved text to its provider. [Cline and optional OpenAI-compatible web Q&A](docs/cline.md)
+Install the CLI using `cargo install --locked --path crates/cli` in this checkout. In your business repository, run `pmind init` and select a project by name. Run `pmind search 'refund'` to find original records. Credentials are kept in the OS credential store. Access is read-only by default. See the [CLI and generic MCP guide](crates/cli/README.md).
 
-Create a read-only token in **访问令牌** (Access tokens), copy the project ID and follow the [CLI & MCP guide](crates/cli/README.md) to bind a repository. Each token belongs to one project. Removing a member revokes their tokens for that project.
+For local semantic search run `sh scripts/local-search.sh` to download the embedding model (about 639 MB). Administrators can separately enable [OpenAI-compatible Q&A](docs/chat.md) in **全部项目 → 模型设置** by selecting specific projects. Questions and matching source text go to the chosen endpoint.
 
-## Other deployment options
-
-For a fresh keyword-only install, replace the local search script with `sh scripts/configure.sh` followed by `docker compose up -d --build`. For later restarts, run `docker compose up -d` from the same directory. Preserve the original `.env` and database volume. Back up before upgrading. Running `docker compose down -v` deletes the volumes.
+Use `docker compose up -d` for restarts. Preserve the original `.env` if present and the database, bootstrap and settings volumes. Back up before upgrading. Running `docker compose down -v` deletes the volumes.
 
 [Backup and restore](docs/operations.md) · [Upgrades and model providers](docs/search.md) · [Read sources](skills/projectmind/SKILL.md) · [Capture quotes](skills/projectmind-add/SKILL.md)

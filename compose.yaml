@@ -1,12 +1,15 @@
 services:
   db:
     image: pgvector/pgvector:pg17
+    entrypoint: ["sh", "/pmind-db.sh"]
     restart: unless-stopped
     environment:
       POSTGRES_DB: pmind
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/configure.sh}
-      APP_PASSWORD: ${APP_PASSWORD:?Run sh scripts/configure.sh}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      APP_PASSWORD: ${APP_PASSWORD:-}
     volumes:
+      - bootstrap:/run/pmind
+      - ./scripts/db-start.sh:/pmind-db.sh:ro
       - pgdata:/var/lib/postgresql/data
       - ./migrations/001-foundation.sql:/docker-entrypoint-initdb.d/001.sql:ro
       - ./scripts/002-password.sh:/docker-entrypoint-initdb.d/002-password.sh:ro
@@ -24,8 +27,10 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://pmind_app:${APP_PASSWORD}@db:5432/${PMIND_DB:-pmind}
-      PMIND_SETUP_SECRET: ${PMIND_SETUP_SECRET:?Run sh scripts/configure.sh}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      PMIND_DB: ${PMIND_DB:-pmind}
+      PMIND_SETTINGS_DIR: /var/lib/pmind
+      PMIND_SETUP_SECRET: ${PMIND_SETUP_SECRET:-}
       PMIND_CHAT_BASE_URL: ${PMIND_CHAT_BASE_URL:-}
       PMIND_CHAT_MODEL: ${PMIND_CHAT_MODEL:-}
       PMIND_CHAT_KEY: ${PMIND_CHAT_KEY:-}
@@ -35,6 +40,11 @@ services:
       PMIND_EMBED_KEY: ${PMIND_EMBED_KEY:-}
       PMIND_EMBED_PROJECTS: ${PMIND_EMBED_PROJECTS:-}
       PMIND_EMBED_MIN_SCORE: ${PMIND_EMBED_MIN_SCORE:-0.45}
+    command: ["sh", "/pmind-app.sh"]
+    volumes:
+      - ./scripts/app-start.sh:/pmind-app.sh:ro
+      - bootstrap:/run/pmind:ro
+      - settings:/var/lib/pmind
     ports:
       - "127.0.0.1:${PMIND_PORT:-8080}:8080"
     read_only: true
@@ -42,3 +52,5 @@ services:
     security_opt: ["no-new-privileges:true"]
 volumes:
   pgdata:
+  bootstrap:
+  settings:

@@ -8,21 +8,23 @@
 
 ## 一键部署
 
-在一台电脑或公司内网服务器上准备好 Git、Docker（含 Compose v2）、`sh` 和 OpenSSL。复制下面三行执行。
+在部署机器准备 Git 和 Docker（含 Compose v2）。首次构建需要联网。团队成员只需浏览器和自己的账号。
 
 ```sh
 git clone https://github.com/Small-snake/project-mind.git
 cd project-mind
-sh scripts/local-search.sh
+docker compose up -d
 ```
 
-脚本会生成配置、启动数据库、构建应用并下载约 639 MB 的本地语义检索模型。首次运行需要联网，**无需模型 API Key，也无需在宿主机安装 Rust、Node.js 或 PostgreSQL**。
+**首次登录**，在部署机器运行 `docker compose exec app setup-code`，把显示的初始化密钥填进 [初始化页面](http://127.0.0.1:8080)，创建管理员。密钥只能用于首次初始化。无需准备文档、模型或 API Key。
 
-1. 在部署机器上打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，用项目根目录 `.env` 里的 `PMIND_SETUP_SECRET` 创建首个管理员。
-2. 点击 **新建项目**，分别创建「商城」「仓储」等项目。点击 **创建用户**，给每位同事创建独立账号。
-3. 进入对应项目，点击 **项目成员 → 添加成员**，填入已有用户名并选择角色。新账号只有获得授权后才能看到项目。
+1. 点击 **新建项目**，例如「商城」和「仓储」。在 **创建用户** 中给每位同事分配独立账号。
+2. 进入项目，点击 **项目成员 → 添加成员**，填入用户名并选择角色。新用户只看得到获授权的项目。
+3. 打开「商城」，点 **记录原话**，粘贴 PM 的原话「退款申请必须在签收后 7 天内提交」，来源填「需求评审会」。搜索「退款」即可查看原文和来源。原话可以单独保存，确认发布后才成为生效规则。
 
-**默认仅部署机器能访问。** 让同事从各自电脑登录时，在部署主机上配置内网 HTTPS 反向代理，转发到 `127.0.0.1:8080`。把内网网址发给同事即可。[内网接入、纯关键词部署与升级](README.zh-CN.md)
+默认支持关键词检索。需要按意思搜索时，在部署目录运行 `sh scripts/local-search.sh`，下载约 639 MB 的本地向量模型，为所有项目分别建索引。需要接公司聊天模型时，管理员在 **全部项目 → 模型设置** 填写接口地址和模型名，勾选允许问答的项目。[模型配置和原话引用](docs/chat.md)
+
+**默认仅部署机器能访问。** 让同事从各自电脑登录时，在部署主机上配置内网 HTTPS 反向代理，转发到 `127.0.0.1:8080`。把内网网址发给同事即可。[内网接入、语义检索与升级](README.zh-CN.md)
 
 ## 项目与用户权限
 
@@ -53,18 +55,15 @@ sh scripts/local-search.sh
 
 关键词、语义和混合检索使用同一套项目权限。每条规则都关联原始记录，点 **查看原文** 就能核对当时的措辞、来源、记录人和时间。[查看规则与原话截图](docs/assets/project.png)
 
-## 用 Cline CLI 查当前项目
+## 在业务仓库查原话（可选）
 
-在业务仓库根目录运行下面的命令（假设 ProjectMind 源码位于 `~/project-mind`）。首次按提示输入知识库地址、项目 ID 和访问令牌，启动后直接问「请用 ProjectMind 查退款期限，附上原话和链接」。
+在 ProjectMind 源码目录用 Rust 安装客户端 `cargo install --locked --path crates/cli`。进入业务仓库根目录后运行下面两条命令。
 
 ```sh
-sh ~/project-mind/scripts/cline.sh
+pmind init
+pmind search '退款'
 ```
 
-[开发机准备和 Cline 操作步骤](docs/cline.md) · [接入公司 OpenAI 兼容模型，开启网页问答](docs/cline.md#2-管理员开启网页-ai-问答)
+首次按提示登录，按名称选择项目。以后直接搜索，切换仓库时自动使用对应绑定。默认只读，贡献者和维护者需要记录原话时可运行 `pmind init --allow-add`。凭据保存在系统凭据管理器。通用 MCP 接口可按需配置，不自动接入任何编辑器或 AI 客户端。
 
-## 给代码仓库和 AI 助手授权
-
-在对应项目的 **访问令牌** 中创建只读令牌，复制项目 ID，按 [CLI 与 MCP 指南](crates/cli/README.md) 绑定业务仓库。即使林悦同时加入了三个项目，她在商城创建的令牌也只能访问商城。移除成员时，系统会撤销该成员在这个项目的令牌。
-
-[HTTP API](docs/api.md) · [备份与恢复](docs/operations.md) · [查证原话](skills/projectmind/SKILL.md) · [追加原话](skills/projectmind-add/SKILL.md)
+[CLI 与 MCP 指南](crates/cli/README.md) · [HTTP API](docs/api.md) · [备份与恢复](docs/operations.md) · [查证原话](skills/projectmind/SKILL.md) · [追加原话](skills/projectmind-add/SKILL.md)

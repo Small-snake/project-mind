@@ -2,7 +2,8 @@
 # Explicitly opt in to local indexing for all projects. No host model port.
 set -eu
 cd "$(dirname "$0")/.."
-sh scripts/configure.sh
+umask 077
+touch .env
 export COMPOSE_FILE=compose.yaml:compose.local.yaml
 docker compose up -d --wait db ollama
 sh scripts/upgrade-search.sh
