@@ -1,55 +1,60 @@
-# ProjectMind
+# ProjectMind · 多项目团队知识库
 
-**Project decisions with the original words attached.** A self-hosted knowledge base for teams and their coding agents.
+**Docker 一键部署，多个项目共用一套服务。每人一个账号，每个项目单独授权。**
 
-[简体中文](README.zh-CN.md) · [CLI & MCP](crates/cli/README.md) · [HTTP API](docs/api.md) · [Apache 2.0](LICENSE)
+把各项目的需求、业务规则和讨论原文放在同一个内网站点。普通用户只看得到自己加入的项目，每次搜索只查当前项目。新增项目时，在网页上建项目、分配成员即可。
 
-When a PM says “change the limit to 15 days, everything else stays the same”, keep the exact message. Replace only the deadline. Later, your team and its agents can retrieve both the new deadline and the unchanged refund policy, each with its own source.
+[团队部署指南](README.zh-CN.md) · [检索配置](docs/search.md) · [CLI 与 MCP](crates/cli/README.md) · [English](README.en.md) · [Apache-2.0](LICENSE)
 
-![A published refund rule and its original evidence in ProjectMind](docs/assets/project.png)
+## 一键部署
 
-## Run locally
-
-Requires Docker Compose v2+, a POSIX shell and OpenSSL. The first build compiles Rust and the web app.
+在一台电脑或公司内网服务器上准备好 Git、Docker（含 Compose v2）、`sh` 和 OpenSSL。复制下面三行执行。
 
 ```sh
 git clone https://github.com/Small-snake/project-mind.git
 cd project-mind
-sh scripts/configure.sh
-docker compose up -d --build
+sh scripts/local-search.sh
 ```
 
-Open [localhost:8080](http://127.0.0.1:8080). Read the generated `PMIND_SETUP_SECRET` in your local `.env` to create the first administrator. Keep this file private. Changing the port is as simple as setting `PMIND_PORT` before startup. Keep the original database passwords for the lifetime of the volume.
+脚本会生成配置、启动数据库、构建应用并下载约 639 MB 的本地语义检索模型。首次运行需要联网，**无需模型 API Key，也无需在宿主机安装 Rust、Node.js 或 PostgreSQL**。
 
-The web UI is currently in Chinese. No model key is required. [Search modes and upgrades](docs/search.md) · [Ollama embedding API](https://docs.ollama.com/api/openai-compatibility)
+1. 在部署机器上打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，用项目根目录 `.env` 里的 `PMIND_SETUP_SECRET` 创建首个管理员。
+2. 点击 **新建项目**，分别创建「商城」「仓储」等项目。点击 **创建用户**，给每位同事创建独立账号。
+3. 进入对应项目，点击 **项目成员 → 添加成员**，填入已有用户名并选择角色。新账号只有获得授权后才能看到项目。
 
-**Want to search by meaning?** Run `sh scripts/local-search.sh` instead of the two setup commands above. This starts a private Ollama container and indexes all projects locally with Qwen3 Embedding 0.6B. The script saves the local Compose files in `.env` for subsequent restarts, preserving any custom `COMPOSE_FILE`. The basic deployment stays keyword-only. Hybrid search combines literal and semantic results using reciprocal rank fusion and displays the original records. It does not generate answers.
+**默认仅部署机器能访问。** 让同事从各自电脑登录时，在部署主机上配置内网 HTTPS 反向代理，转发到 `127.0.0.1:8080`。把内网网址发给同事即可。[内网接入、纯关键词部署与升级](README.zh-CN.md)
 
-## Try two projects
+## 项目与用户权限
 
-1. In **新建项目**, create Store and Hotel. In Store choose **记录原话** and paste “Only full refunds within 7 days.” Add a separate 30-day policy in Hotel.
-2. In Store use **基于原话建规则** twice to publish separate rules for deadline and scope. Record “Change the deadline to 15 days.” Choose **提出更正** on the deadline and attach the new source.
-3. In **待确认**, inspect the evidence and approve the proposal. Compare **版本历史** for the deadline with the unchanged full-refund rule. Switch projects to verify that Hotel still has its own policy.
+公司有四个项目。林悦负责商城，参与客服项目，还需要查阅仓储资料。周航只负责仓储。
 
-## Connect a repository or MCP client
+| 团队账号 | 商城 | 客服 | 仓储 | 财务 |
+| --- | --- | --- | --- | --- |
+| 林悦 | 维护者 | 贡献者 | 读者 | 不可见 |
+| 周航 | 不可见 | 不可见 | 维护者 | 不可见 |
 
-Install with a current stable Rust toolchain from the ProjectMind checkout.
+林悦登录后，项目列表里只有三张卡片。
 
-```sh
-cargo install --locked --path crates/cli
-cd /path/to/your/business-repo
-export PMIND_SERVER=http://127.0.0.1:8080
-pmind init --server "$PMIND_SERVER" --project "$PROJECT_UUID"
-# Supply PMIND_TOKEN through the local environment or a secret manager.
-pmind search refund --json
-pmind history "Refund deadline"
-```
+![林悦的全部项目，仓储为读者、商城为维护者、客服为贡献者](docs/assets/projects.png)
 
-Replace the UUID placeholder with the project ID copied from the web UI. Create a project token in **访问令牌**. Run `pmind mcp` via stdio in the bound directory with both environment variables set. Tools include `search`, `source` and `history`. Only `pmind mcp --allow-add` with a write-enabled token can append records. See [read](skills/projectmind/SKILL.md) and [capture](skills/projectmind-add/SKILL.md) skills. The third-party client controls what it quotes and sends to its model.
+| 项目角色 | 搜索、看原文和历史 | 记录原话、提交规则 | 发布和审核规则、管理成员 |
+| --- | :---: | :---: | :---: |
+| 读者 | ✓ | — | — |
+| 贡献者 | ✓ | ✓ | — |
+| 维护者 | ✓ | ✓ | ✓ |
 
-## Operations
+**隔离以项目为单位。** 同一项目的成员共享该项目的知识，角色决定谁能写入、审核或管理。系统管理员能看到所有项目名称，须加入项目才能读内容，加入操作会留下审计记录。如果不同公司不能共享管理员和数据库运维权限，请分别部署。
 
-- One instance serves one trusted organization. Project roles and PostgreSQL row policies isolate knowledge. Administrators can join projects with an audit trail. Use separate instances for mutually untrusted operators.
-- Expose the loopback port through a trusted HTTPS reverse proxy with request limits for team use. Keep PostgreSQL private. Sessions expire after 12 hours and agent tokens after 90 days.
-- [Backup, restore and testing](docs/operations.md). Treat backups as sensitive. `docker compose down` preserves the volume. Adding `-v` deletes it.
-- Rust with Axum, Tokio, SQLx and rmcp. React + TypeScript. PostgreSQL 17 with pg_trgm and pgvector available. The application image serves the UI and API.
+## 用两个账号验证隔离
+
+1. 按上表分配角色。管理员在两个项目中分别点击 **记录原话**，在商城保存「商城订单付款后 30 分钟内可取消」，在仓储保存「仓储订单出库后不可取消」。
+2. 林悦选择 **关键词**，在商城搜索「取消」，只看到商城的记录。切换到仓储再搜，只看到仓储的记录，且没有写入按钮。
+3. 林悦复制商城原文链接，发给只加入仓储的周航。周航登录后打不开这条原文，项目列表里也看不到商城。
+
+关键词、语义和混合检索使用同一套项目权限。每条规则都关联原始记录，点 **查看原文** 就能核对当时的措辞、来源、记录人和时间。[查看规则与原话截图](docs/assets/project.png)
+
+## 给代码仓库和 AI 助手授权
+
+在对应项目的 **访问令牌** 中创建只读令牌，复制项目 ID，按 [CLI 与 MCP 指南](crates/cli/README.md) 绑定业务仓库。即使林悦同时加入了三个项目，她在商城创建的令牌也只能访问商城。移除成员时，系统会撤销该成员在这个项目的令牌。
+
+[HTTP API](docs/api.md) · [备份与恢复](docs/operations.md) · [查证原话](skills/projectmind/SKILL.md) · [追加原话](skills/projectmind-add/SKILL.md)
