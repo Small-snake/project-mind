@@ -26,6 +26,9 @@ class Provider(BaseHTTPRequestHandler):
         if self.path == "/v1/chat/completions":
             return self.chat(body)
         inputs = body["input"]
+        if "reject-index" in inputs or (any(t.startswith("batch-only ") for t in inputs) and len(inputs) != 8):
+            self.send_error(503)
+            return
         if inputs in (["simulate failure"], ["独立确认"], ["保留七天"]):
             self.send_error(503)
             return

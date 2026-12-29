@@ -7,13 +7,25 @@ WITH eligible AS MATERIALIZED (
   UNION ALL
   SELECT 'version',e.version_id FROM evidence e JOIN records r ON (r.project_id,r.id)=(e.project_id,e.record_id)
   WHERE $10::text IS NOT NULL AND e.project_id=$1 AND r.category=$10
+), query_vector AS MATERIALIZED (
+  -- Parse the bound text once, even when Postgres reuses a generic plan.
+  SELECT $3::text::vector AS vec
 ), similarities AS MATERIALIZED (
-  SELECT s.kind,s.item_id AS id,
-         max(CASE WHEN vector_dims(chunk)=vector_dims($3::text::vector)
-             THEN 1 - (chunk <=> $3::text::vector) END) AS score
-  FROM search_items s CROSS JOIN LATERAL unnest(s.chunks) AS chunk
-  WHERE s.project_id=$1 AND s.model=$2
-  GROUP BY s.kind,s.item_id
+  -- One row per item already. The overwhelmingly common single-chunk case
+  -- needs neither an array expansion nor a group across the whole project.
+  SELECT * FROM (
+    SELECT s.kind, s.item_id AS id,
+      CASE WHEN cardinality(s.chunks)=1 THEN
+        CASE WHEN vector_dims(s.chunks[1])=(SELECT vector_dims(vec) FROM query_vector)
+          THEN 1 - (s.chunks[1] <=> (SELECT vec FROM query_vector)) END
+      ELSE (
+        SELECT max(CASE WHEN vector_dims(chunk)=(SELECT vector_dims(vec) FROM query_vector)
+          THEN 1 - (chunk <=> (SELECT vec FROM query_vector)) END)
+        FROM unnest(s.chunks) AS chunk
+      ) END AS score
+    FROM search_items s
+    WHERE s.project_id=$1 AND s.model=$2
+  ) scored WHERE score >= $4
 ), candidates AS (
   SELECT kind,id,score FROM similarities
   UNION ALL
@@ -23,7 +35,7 @@ WITH eligible AS MATERIALIZED (
 ), semantic AS (
   SELECT c.kind,c.id,row_number() OVER (PARTITION BY c.kind ORDER BY max(c.score) DESC,c.id) AS pos
   FROM candidates c
-  WHERE c.score >= $4 AND ($10::text IS NULL OR (c.kind,c.id) IN (SELECT * FROM eligible)) AND (
+  WHERE ($10::text IS NULL OR (c.kind,c.id) IN (SELECT * FROM eligible)) AND (
       (c.kind='record' AND NOT $5 AND (NOT $9 OR NOT EXISTS (
           SELECT FROM evidence e WHERE e.project_id=$1 AND e.record_id=c.id)))
       OR (c.kind='version' AND EXISTS (

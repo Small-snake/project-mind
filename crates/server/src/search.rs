@@ -102,10 +102,14 @@ async fn retrieve(
     let mut vector_page = None;
     let mut best_chunks = HashMap::new();
     if let Some(model) = provider.filter(|m| m.enabled(pid)) {
+        // Read the two ends of the project's model index. A <> scan walks
+        // every ready document on the most common path, even for keywords.
         let (missing,failed,available):(bool,bool,bool)=sqlx::query_as(
-            "SELECT EXISTS(SELECT FROM search_items WHERE project_id=$1 AND model<>$2),
+            "SELECT coalesce(
+                (SELECT model FROM search_items WHERE project_id=$1 ORDER BY model LIMIT 1)<>$2 OR
+                (SELECT model FROM search_items WHERE project_id=$1 ORDER BY model DESC LIMIT 1)<>$2,false),
             EXISTS(SELECT FROM search_items WHERE project_id=$1 AND model<>$2 AND lease IS NULL AND retry_at>now()),
-            EXISTS(SELECT FROM search_items WHERE project_id=$1 AND model=$2)"
+            (SELECT true FROM search_items WHERE project_id=$1 AND model=$2 ORDER BY retry_at LIMIT 1) IS TRUE"
         ).bind(pid).bind(&model.fingerprint).fetch_one(&mut *s.tx).await?;
         status = if failed {
             "unavailable"
@@ -121,7 +125,7 @@ async fn retrieve(
             let embedding = model.query(&query.q).await;
             s = scope(pool, h, pid).await?;
             if let Some(query_vector) = embedding {
-                let valid:bool=sqlx::query_scalar("SELECT COALESCE((SELECT vector_dims(chunks[1])=vector_dims($3::text::vector) FROM search_items WHERE project_id=$1 AND model=$2 LIMIT 1),false)")
+                let valid:bool=sqlx::query_scalar("SELECT COALESCE((SELECT vector_dims(chunks[1])=vector_dims($3::text::vector) FROM search_items WHERE project_id=$1 AND model=$2 ORDER BY retry_at LIMIT 1),false)")
                     .bind(pid).bind(&model.fingerprint).bind(&query_vector).fetch_one(&mut *s.tx).await?;
                 if valid {
                     let ids: Vec<(String, Uuid)> = sqlx::query_as(include_str!("rank.sql"))

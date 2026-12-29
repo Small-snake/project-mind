@@ -15,6 +15,7 @@ services:
       - ./scripts/002-password.sh:/docker-entrypoint-initdb.d/002-password.sh:ro
       - ./migrations/003-semantic.sql:/docker-entrypoint-initdb.d/003-semantic.sql:ro
       - ./migrations/004-team.sql:/docker-entrypoint-initdb.d/004-team.sql:ro
+      - ./migrations/005-search.sql:/docker-entrypoint-initdb.d/005-search.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "pmind"]
       interval: 2s

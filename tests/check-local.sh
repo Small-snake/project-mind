@@ -5,10 +5,10 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/scripts" "$tmp/migrations"
-cp scripts/target-db.sh scripts/configure.sh scripts/upgrade-search.sh scripts/upgrade-team.sh scripts/local-search.sh "$tmp/scripts/"
-touch "$tmp/migrations/003-semantic.sql" "$tmp/migrations/004-team.sql"
+cp scripts/target-db.sh scripts/configure.sh scripts/upgrade-search.sh scripts/upgrade-team.sh scripts/upgrade-performance.sh scripts/local-search.sh "$tmp/scripts/"
+touch "$tmp/migrations/003-semantic.sql" "$tmp/migrations/004-team.sql" "$tmp/migrations/005-search.sql"
 cd "$tmp"
-printf '%s\n' '#!/bin/sh' 'test "$COMPOSE_FILE" = compose.yaml:compose.local.yaml' 'case "$*" in *pg_database*) echo pmind;; esac' > docker
+printf '%s\n' '#!/bin/sh' 'test "$COMPOSE_FILE" = compose.yaml:compose.local.yaml' 'case "$*" in *pg_database*) echo pmind;; *indisvalid*) echo t;; esac' > docker
 chmod +x docker
 export PATH="$tmp:$PATH"
 sh scripts/local-search.sh

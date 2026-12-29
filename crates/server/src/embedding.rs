@@ -139,7 +139,21 @@ impl Embedder {
     pub async fn query(&self, q: &str) -> Option<String> {
         self.vectors(&[q.to_owned()], 8).await?.pop()
     }
-    pub async fn document(&self, text: &str) -> Option<Vec<String>> {
+    pub async fn documents(&self, texts: &[String]) -> Vec<Option<Vec<String>>> {
+        if texts.len() > 1
+            && texts.iter().all(|t| single_chunk(t))
+            && let Some(vectors) = self.vectors(texts, 45).await
+        {
+            return vectors.into_iter().map(|v| Some(vec![v])).collect();
+        }
+        // Invalid batches must not strand unrelated documents behind one bad input.
+        let mut results = Vec::with_capacity(texts.len());
+        for text in texts {
+            results.push(self.document(text).await);
+        }
+        results
+    }
+    async fn document(&self, text: &str) -> Option<Vec<String>> {
         let parts = chunks(text);
         let mut out = Vec::new();
         for batch in parts.chunks(8) {
@@ -187,13 +201,18 @@ fn validate(mut data: Vec<Entry>, n: usize) -> Option<Vec<String>> {
         .collect()
 }
 
+const WINDOW: usize = 700;
+pub fn single_chunk(text: &str) -> bool {
+    text.chars().nth(WINDOW).is_none() && !text.trim().is_empty()
+}
+
 // Chunk indices count only nonblank windows. Share the mapping with the
 // excerpt renderer so leading whitespace never shifts a semantic citation.
 pub fn chunk_ranges(chars: &[char]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
     (0..chars.len())
         .step_by(640)
         .take_while(|&start| start == 0 || start + 60 < chars.len())
-        .map(|start| start..(start + 700).min(chars.len()))
+        .map(|start| start..(start + WINDOW).min(chars.len()))
         .filter(|range| chars[range.clone()].iter().any(|c| !c.is_whitespace()))
 }
 fn chunks(text: &str) -> Vec<String> {

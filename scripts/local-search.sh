@@ -8,6 +8,7 @@ export COMPOSE_FILE=compose.yaml:compose.local.yaml
 docker compose up -d --wait db ollama
 sh scripts/upgrade-search.sh
 sh scripts/upgrade-team.sh
+sh scripts/upgrade-performance.sh
 if ! docker compose exec -T ollama ollama show qwen3-embedding:0.6b >/dev/null 2>&1; then
   docker compose exec -T ollama ollama pull qwen3-embedding:0.6b
 fi

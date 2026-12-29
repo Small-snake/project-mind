@@ -1,0 +1,18 @@
+{"baseline": false}
+{"image": "projectmind:perf", "dimensions": 384, "projects": 10, "denied": 10, "database": "17.12 (Debian 17.12-1.pgdg13+1)\n1.0.0"}
+{"records": 10000, "seed_s": 0.4, "db_mib": 37}
+{"records": 10000, "mode": "keyword", "workers": 8, "n": 80, "rps": 2092.99, "p50_ms": 3.35, "p95_ms": 4.64, "max_ms": 6.83}
+{"records": 10000, "mode": "semantic", "workers": 8, "n": 80, "rps": 154.32, "p50_ms": 51.87, "p95_ms": 55.86, "max_ms": 60.69}
+{"records": 10000, "mode": "hybrid", "workers": 8, "n": 80, "rps": 143.44, "p50_ms": 55.03, "p95_ms": 62.18, "max_ms": 63.24}
+{"records": 10000, "app_peak_mib": 164.0, "db_peak_mib": 260.8}
+{"records": 100000, "seed_s": 2.3, "db_mib": 260}
+{"records": 100000, "mode": "keyword", "workers": 8, "n": 80, "rps": 728.26, "p50_ms": 9.59, "p95_ms": 18.67, "max_ms": 25.86}
+{"records": 100000, "mode": "semantic", "workers": 8, "n": 80, "rps": 158.0, "p50_ms": 52.58, "p95_ms": 57.69, "max_ms": 81.5}
+{"records": 100000, "mode": "hybrid", "workers": 8, "n": 80, "rps": 139.17, "p50_ms": 59.94, "p95_ms": 65.34, "max_ms": 71.38}
+{"records": 100000, "app_peak_mib": 164.9, "db_peak_mib": 966.0}
+{"records": 1000000, "seed_s": 21.7, "db_mib": 2506}
+{"records": 1000000, "mode": "keyword", "workers": 8, "n": 80, "rps": 49.6, "p50_ms": 164.27, "p95_ms": 269.44, "max_ms": 316.96}
+{"records": 1000000, "mode": "semantic", "workers": 8, "n": 80, "rps": 10.6, "p50_ms": 758.36, "p95_ms": 927.79, "max_ms": 1014.56}
+{"records": 1000000, "mode": "hybrid", "workers": 8, "n": 80, "rps": 7.73, "p50_ms": 1014.49, "p95_ms": 1109.77, "max_ms": 1152.93}
+{"records": 1000000, "app_peak_mib": 164.9, "db_peak_mib": 3981.4}
+{"queue_n": 512, "queue_s": 0.75}

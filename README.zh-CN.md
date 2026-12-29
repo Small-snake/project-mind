@@ -73,16 +73,19 @@ ssh -N -L 18080:127.0.0.1:8080 user@your-server
 | 停止并保留数据 | `docker compose down` |
 | 重新启动 | `docker compose up -d` |
 
-**已有数据的实例需要升级数据库。** 本次升级增加账号状态、分类和账号审计表。新安装自动完成。原部署保持数据库运行，在部署目录先备份所有项目。保留原来的 `.env` 及所有数据卷。自动生成的应用凭据位于 `bootstrap` 卷，网页填写的模型设置位于 `settings` 卷。已有部署继续使用原有凭据。
+**已有数据的实例需要升级数据库。** 已有团队管理功能的实例只需新增检索索引。下方命令兼容上一版，重复执行会保留现有数据。新安装自动完成。原部署保持数据库运行，在部署目录先备份所有项目。保留原来的 `.env` 及所有数据卷。自动生成的应用凭据位于 `bootstrap` 卷，网页填写的模型设置位于 `settings` 卷。已有部署继续使用原有凭据。
 
 ```sh
 sh scripts/backup.sh "$HOME/projectmind-$(date +%Y%m%d-%H%M%S).dump" &&
 git pull --ff-only &&
 sh scripts/upgrade-team.sh &&
+sh scripts/upgrade-performance.sh &&
 docker compose up -d --build
 ```
 
-以上命令保留已配置的检索方式。需要同时安装本地语义检索时，备份和更新代码后运行 `sh scripts/local-search.sh`，它会执行检索和团队管理两项升级。从 0.1 升级或恢复旧备份请一并查看[检索迁移步骤](docs/search.md)。
+检索升级在后台建索引，允许继续读写。请预留磁盘空间并等脚本执行完成。既有向量无需重算。[查看压测方法和结果](bench/README.md)
+
+以上命令保留已配置的检索方式。需要同时安装本地语义检索时，备份和更新代码后运行 `sh scripts/local-search.sh`，它会执行全部升级脚本。从 0.1 升级或恢复旧备份请一并查看[检索迁移步骤](docs/search.md)。
 
 **不要执行 `docker compose down -v`，它会删除数据卷。** 备份不含会话和令牌。恢复到新库后需要重新签发令牌。[恢复流程](docs/operations.md) · [旧版、关键词版和外部模型升级](docs/search.md)
 

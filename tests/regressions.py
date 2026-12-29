@@ -5,10 +5,12 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -222,6 +224,102 @@ class Regressions(Stack):
         self.assertIn("PM 确认历史订单保留七天。", text[entry["excerpt_start"] : entry["excerpt_end"]])
 
 
+class SearchPerformance(Stack):
+    def setUp(self):
+        pid = api.request("/projects", {"name": self._testMethodName})["id"]
+        self.pid = pid
+        self.path = api.project = "/projects/" + pid
+
+    def test_online_index_upgrade(self):
+        self.sql("pmind", "DROP INDEX IF EXISTS search_model_queue")
+        self.run_cmd("sh", "scripts/upgrade-performance.sh")
+        self.assertEqual(
+            self.sql(
+                "pmind",
+                "SELECT indisvalid FROM pg_index WHERE indexrelid='search_model_queue'::regclass",
+            ),
+            "t",
+        )
+
+    def test_short_batch_preserves_alignment_and_publication(self):
+        # Atomic import makes exactly eight documents available together.
+        docs = [
+            {"source": "x.md", "text": "batch-only " + ("历史订单" if i % 2 else "头像") + str(i)}
+            for i in range(8)
+        ]
+        api.request(self.path + "/import", {"documents": docs})
+        api.wait_indexed()
+        self.assertCountEqual(
+            [r["text"] for r in api.search("购买记录", "semantic")["records"]],
+            [d["text"] for d in docs[1::2]],
+        )
+
+    def test_model_rollover_and_retry_are_distinct(self):
+        api.request(self.path + "/records", {"text": "历史订单"})
+        api.wait_indexed()
+        # Force both lower and higher stale fingerprints and a future retry.
+        self.sql(
+            "pmind",
+            f"""UPDATE search_items SET model='zz-old', retry_at=now()+interval '20 minutes'
+                           WHERE project_id='{self.pid}'""",
+        )
+        self.assertEqual(api.search("")["semantic_status"], "unavailable")
+        api.request(self.path + "/records", {"text": "购买记录"})
+
+        for _ in range(50):
+            results = api.search("购买记录", "semantic")
+            if results["search_mode"] == "semantic":
+                break
+            time.sleep(0.1)
+        self.assertEqual(results["search_mode"], "semantic")
+        self.assertEqual(len(results["records"]), 1)
+        self.sql(
+            "pmind",
+            f"""UPDATE search_items SET retry_at='-infinity'
+                           WHERE project_id='{self.pid}'""",
+        )
+        api.wait_indexed()
+        self.assertEqual(len(api.search("购买记录", "semantic")["records"]), 2)
+
+    def test_rejected_batch_recovers_healthy_records(self):
+        docs = [{"source": "ref.md", "text": t} for t in ["历史订单", "reject-index", "普通文档"]]
+        api.request(self.path + "/import", {"documents": docs})
+
+        for _ in range(70):
+            state = api.search("购买记录", "semantic")
+            if state["semantic_status"] == "unavailable" and state["search_mode"] == "semantic":
+                break
+            time.sleep(0.1)
+        self.assertEqual(state["semantic_status"], "unavailable")
+        self.assertEqual([r["text"] for r in state["records"]], ["历史订单"])
+        self.assertEqual(
+            self.sql(
+                "pmind", f"SELECT count(*) FROM search_items WHERE project_id='{self.pid}' AND model=''"
+            ),
+            "1",
+        )
+
+    def test_rank_multi_chunk_and_pagination(self):
+        api.request(self.path + "/records", {"text": "空" * 850 + "历史订单"})
+        self.sql(
+            "pmind",
+            f"""INSERT INTO records(project_id,text,author,source)
+            SELECT '{self.pid}', '历史订单 '||n,'owner','a' FROM generate_series(1,55) n""",
+        )
+        api.wait_indexed()
+
+        for mode in ["semantic", "hybrid"]:
+            first = api.search("购买记录", mode)
+            second = api.request(
+                self.path + "/search?" + urlencode({"q": "购买记录", "mode": mode, "offset": 50})
+            )
+            self.assertTrue(first["more"])
+            self.assertFalse(second["more"])
+            ids = [r["id"] for r in first["records"] + second["records"]]
+            self.assertEqual(len(set(ids)), 56)
+            self.assertEqual(ids, sorted(ids))
+
+
 class Team(Stack):
     def setUp(self):
         self.owner = api.token
@@ -322,7 +420,6 @@ class Team(Stack):
         rule = {"title": "售后", "body": "7天", "record_ids": [r["id"]]}
         api.request(p + "/versions", {**rule, "publish": True})
         api.request(p + "/versions", {**rule, "body": "14天"})
-        from urllib.parse import urlencode
 
         api.wait_indexed()
         for mode in ["keyword", "semantic", "hybrid"]:
@@ -358,6 +455,7 @@ class Team(Stack):
         )
         for _ in range(2):
             self.run_cmd("sh", "scripts/upgrade-team.sh")
+            self.run_cmd("sh", "scripts/upgrade-performance.sh")
         self.assertEqual(api.request(self.p + "/categories"), [])
         self.assertEqual(api.request(self.p + "/records/" + r["id"]), r)
         self.assertFalse(api.request("/users")[0]["disabled"])
@@ -386,6 +484,7 @@ class DatabaseSwitch(Stack):
             ("backup", ["conflict.dump"]),
             ("upgrade-search", []),
             ("upgrade-team", []),
+            ("upgrade-performance", []),
         ]:
             with self.assertRaises(subprocess.CalledProcessError):
                 self.run_cmd("env", "PMIND_DB=pmind", "sh", f"scripts/{script}.sh", *args)
