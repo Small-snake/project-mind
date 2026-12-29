@@ -222,6 +222,147 @@ class Regressions(Stack):
         self.assertIn("PM 确认历史订单保留七天。", text[entry["excerpt_start"] : entry["excerpt_end"]])
 
 
+class Team(Stack):
+    def setUp(self):
+        self.owner = api.token
+        self.addCleanup(setattr, api, "token", self.owner)
+        self.pid = api.request("/projects", {"name": self._testMethodName})["id"]
+        self.p = api.project = "/projects/" + self.pid
+
+    def denied(self, code, path, body=None):
+        with self.assertRaises(HTTPError) as rejected:
+            api.request(path, body)
+        with rejected.exception as error:
+            self.assertEqual(error.code, code)
+
+    def test_accounts_and_logs(self):
+        user = {"username": "member", "password": "12345678"}
+        api.request("/users", user)
+        accounts = api.request("/users")
+        self.assertNotIn("password", str(accounts))
+        target = "/users/" + next(u["id"] for u in accounts if u["username"] == "member")
+        admin = "/users/" + next(u["id"] for u in accounts if u["admin"])
+        self.denied(400, admin, {"action": "disable"})
+        self.denied(400, target, {"action": "reset", "password": "1234567"})
+        api.request(self.p + "/members", {"username": "member", "role": "reader"})
+        session = api.token = api.request("/login", user)["token"]
+        self.denied(403, "/users")
+        self.denied(403, target, {"action": "disable"})
+        self.denied(403, "/audit")
+        self.denied(403, self.p + "/audit")
+        self.denied(403, self.p + "/import", {"documents": [{"source": "secret.md", "text": "test"}]})
+        self.denied(
+            403, "/settings/chat/test", {"base_url": "http://ollama:11434/v1", "model": "fixture-chat"}
+        )
+        token = api.request(self.p + "/tokens", {"name": "script"})["token"]
+        api.token = self.owner
+        api.request(target, {"action": "reset", "password": "new12345"})
+        self.denied(401, "/login", user)
+        for api.token in [session, token]:
+            self.denied(401, self.p + "/search")
+        user["password"] = "new12345"
+        session = api.request("/login", user)["token"]
+        api.token = session
+        token = api.request(self.p + "/tokens", {"name": "other"})["token"]
+        api.token = self.owner
+        api.request(target, {"action": "disable"})
+        self.denied(401, "/login", user)
+        api.request(target, {"action": "enable"})
+        for api.token in [session, token]:
+            self.denied(401, self.p + "/search")
+        api.token = self.owner
+        self.assertTrue(api.request("/login", user)["token"])
+        api.request(self.p + "/members", {"username": "member", "role": "maintainer"})
+        api.request(self.p + "/members", {"username": "owner", "role": "reader"})
+        self.denied(400, target, {"action": "disable"})
+        api.request(self.p + "/members", {"username": "owner", "role": "maintainer"})
+        log = api.request("/audit")["entries"]
+        self.assertNotIn(user["password"], str(log))
+        self.assertEqual(
+            [e["event"]["action"] for e in log[:4]], ["enable", "disable", "reset", "create_user"]
+        )
+        self.assertTrue(all(e["actor"] == "owner" for e in log[:4]))
+
+    def test_probe_uses_only_synthetic_material(self):
+        url = "/settings/chat"
+        before = api.request(url)
+        config = {
+            "base_url": "http://ollama:11434/v1",
+            "model": "fixture-chat",
+            "key": "test-chat-only",
+        }
+        result = api.request(url + "/test", config)
+        self.assertTrue(result["ok"])
+        self.assertNotIn("test-chat-only", str(result))
+        self.assertEqual(api.request(url), before)
+        self.denied(502, url + "/test", {**config, "key": "wrong"})
+        api.request(url, {**config, "projects": []})
+        del config["key"]
+        self.assertTrue(api.request(url + "/test", config)["ok"])
+        self.denied(400, url + "/test", {**config, "base_url": "http://localhost:8000"})
+
+    def test_import_exact_text_category_conflict_and_project_audit(self):
+        p = self.p
+        docs = [
+            {"text": "历史订单 原话🧾\r\n" * 4200, "source": "订单.docx", "category": "产品"},
+            {"text": "  历史订单\n", "source": "复盘.pdf", "category": "运维"},
+        ]
+        self.denied(400, p + "/import", {"documents": [docs[1], {"source": "空.md", "text": " "}]})
+        self.assertEqual(api.search("")["records"], [])
+        report = api.request(p + "/import", {"documents": docs})
+        self.assertEqual(report["documents"], 2)
+        records = api.search("")["records"]
+        self.assertEqual(len(records), 3)
+        self.assertEqual(
+            "".join(r["text"] for r in reversed(records) if r["category"] == "产品"), docs[0]["text"]
+        )
+        r = records[0]
+        self.assertEqual(r["text"], docs[1]["text"])
+        self.assertEqual(api.request(p + "/categories"), ["产品", "运维"])
+        rule = {"title": "售后", "body": "7天", "record_ids": [r["id"]]}
+        api.request(p + "/versions", {**rule, "publish": True})
+        api.request(p + "/versions", {**rule, "body": "14天"})
+        from urllib.parse import urlencode
+
+        api.wait_indexed()
+        for mode in ["keyword", "semantic", "hybrid"]:
+            data = api.request(
+                p + "/search?" + urlencode({"mode": mode, "category": "运维", "q": "历史订单"})
+            )
+            self.assertEqual(data["records"], [r])
+            self.assertEqual(len(data["versions"]), 2)
+            self.assertTrue(next(v for v in data["versions"] if v["state"] == "pending")["conflict"])
+        path = "/conflicts?" + urlencode({"title": "售后"})
+        self.assertCountEqual([v["body"] for v in api.request(p + path)], ["7天", "14天"])
+        other = "/projects/" + api.request("/projects", {"name": "其他项目"})["id"]
+        self.assertEqual(api.request(other + path), [])
+        self.assertEqual(api.request(other + "/categories"), [])
+        self.denied(404, other + "/records/" + r["id"] + "/category", {"category": "技术"})
+        api.request(p + "/records/" + r["id"] + "/category", {"category": "技术"})
+        self.assertEqual(api.request(p + "/records/" + r["id"])["text"], r["text"])
+        self.assertEqual(api.request(p + "/search?" + urlencode({"category": "运维"}))["versions"], [])
+        log = api.request(p + "/audit")["entries"]
+        self.assertIn("import", str(log))
+        self.assertNotIn("原话🧾", str(log))
+        self.assertNotIn("import", str(api.request(other + "/audit")))
+        api.token = api.request(p + "/tokens", {"name": "tool", "write": True})["token"]
+        self.denied(403, p + "/audit")
+        self.denied(403, p + "/import", {"documents": docs})
+
+    def test_upgrade_repeatable(self):
+        # Recreate the pre-upgrade shape on the disposable database with existing data.
+        r = api.request(self.p + "/records", {"text": "  保持原样\r\n"})
+        self.sql(
+            "pmind",
+            "ALTER TABLE records DROP COLUMN category; ALTER TABLE users DROP COLUMN disabled; DROP TABLE account_audit",
+        )
+        for _ in range(2):
+            self.run_cmd("sh", "scripts/upgrade-team.sh")
+        self.assertEqual(api.request(self.p + "/categories"), [])
+        self.assertEqual(api.request(self.p + "/records/" + r["id"]), r)
+        self.assertFalse(api.request("/users")[0]["disabled"])
+
+
 class DatabaseSwitch(Stack):
     def test_switched_database_backup_and_upgrade(self):
         self.run_cmd("sh", "scripts/backup.sh", "before.dump")
@@ -241,7 +382,11 @@ class DatabaseSwitch(Stack):
             self.sql("restored_pmind", "SELECT count(*) FROM pg_trigger WHERE tgname='index_version'"),
             "1",
         )
-        for script, args in [("backup", ["conflict.dump"]), ("upgrade-search", [])]:
+        for script, args in [
+            ("backup", ["conflict.dump"]),
+            ("upgrade-search", []),
+            ("upgrade-team", []),
+        ]:
             with self.assertRaises(subprocess.CalledProcessError):
                 self.run_cmd("env", "PMIND_DB=pmind", "sh", f"scripts/{script}.sh", *args)
         self.assertFalse((self.work / "conflict.dump").exists())

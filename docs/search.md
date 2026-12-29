@@ -2,7 +2,7 @@
 
 ## Local setup / 本机模型
 
-From the repository root run `sh scripts/local-search.sh`. This opts all projects into local indexing, starts PostgreSQL and Ollama, applies migration 003, downloads [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) if absent and starts the app. In this configuration the app does not send project text to a cloud model. After a successful start the script saves `COMPOSE_FILE=compose.yaml:compose.local.yaml` in `.env` unless a custom value is present. Use the export below only to override a custom value in the current shell.
+From the repository root run `sh scripts/local-search.sh`. This opts all projects into local indexing, starts PostgreSQL and Ollama, applies migrations 003 and 004, downloads [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) if absent and starts the app. In this configuration the app does not send project text to a cloud model. After a successful start the script saves `COMPOSE_FILE=compose.yaml:compose.local.yaml` in `.env` unless a custom value is present. Use the export below only to override a custom value in the current shell.
 
 在仓库根目录运行 `sh scripts/local-search.sh`。首次使用需要联网下载镜像和约 639 MB 模型。向量计算在本地 Ollama 容器执行，所有项目分别索引。启动成功后，脚本在 `.env` 中保存本地模式，普通重启会保留语义搜索。已有自定义 `COMPOSE_FILE` 时脚本保留原值，此时可执行下方第一行临时切换。普通 `compose.yaml` 默认只用关键词。
 
@@ -16,9 +16,9 @@ The bundled Ollama uses its native `/api/embed` endpoint with four CPU threads b
 
 内置 Ollama 使用原生接口，默认 4 个 CPU 线程。在 `.env` 里设置正整数 `PMIND_OLLAMA_THREADS` 后运行 `docker compose up -d app` 即可调整。仅修改线程数或从 v0.2.0 升级内置服务时，同模型的向量可以复用。回到基础配置前，删除脚本添加的 `COMPOSE_FILE` 行并取消终端中同名变量，再重新创建应用。
 
-**Upgrade from 0.1 / 已有实例升级**. Back up the database and keep the original .env and volume. The local script applies the idempotent migration. For an existing remote or keyword-only deployment run `sh scripts/upgrade-search.sh` with the database running, then rebuild the app. Restore pre-0.2 dumps before applying this migration to the restored database. Never use down -v to upgrade.
+**Upgrade from 0.1 / 已有实例升级**. Back up the database and keep the original .env and volume. The local script applies the idempotent migration. For an existing remote or keyword-only deployment run `sh scripts/upgrade-search.sh && sh scripts/upgrade-team.sh` with the database running, then rebuild the app. Restore pre-0.2 dumps before applying this migration to the restored database. Never use down -v to upgrade.
 
-升级前请备份并保留 .env 和数据卷。已有实例在数据库运行时执行 `sh scripts/backup.sh "$HOME/before-search.dump"`。本机模式脚本自动升级。其他模式请先执行 `sh scripts/upgrade-search.sh`，再执行 `docker compose up -d --build app`。如果恢复的是旧版备份，先把 PMIND_DB 指向恢复后的数据库，再执行迁移。
+升级前请备份并保留 .env 和数据卷。已有实例在数据库运行时执行 `sh scripts/backup.sh "$HOME/before-search.dump"`。本机模式脚本自动升级。其他模式请先执行 `sh scripts/upgrade-search.sh && sh scripts/upgrade-team.sh`，再执行 `docker compose up -d --build app`。如果恢复的是旧版备份，先把 PMIND_DB 指向恢复后的数据库，再执行迁移。
 
 ## Optional provider / 自选向量服务
 

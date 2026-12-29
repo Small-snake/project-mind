@@ -40,7 +40,7 @@ fn token_hash(h: &HeaderMap) -> Result<Vec<u8>, Error> {
     Ok(Sha256::digest(token.as_bytes()).to_vec())
 }
 pub async fn identity(tx: &mut Tx, h: &HeaderMap) -> Result<Identity, Error> {
-    let (id,name,admin,project,write)=sqlx::query_as("SELECT u.id,u.username,u.admin,c.project_id,c.can_write FROM credentials c JOIN users u ON c.user_id=u.id WHERE digest=$1 AND expires_at>now()")
+    let (id,name,admin,project,write)=sqlx::query_as("SELECT u.id,u.username,u.admin,c.project_id,c.can_write FROM credentials c JOIN users u ON c.user_id=u.id WHERE digest=$1 AND expires_at>now() AND NOT u.disabled")
         .bind(token_hash(h)?).fetch_optional(&mut **tx).await?.ok_or(LOGIN)?;
     Ok(Identity {
         id,
@@ -62,7 +62,7 @@ pub async fn issue(
         .bind(user).bind(project).bind(name).bind(write).bind(Sha256::digest(token.as_bytes()).to_vec()).fetch_one(&mut **tx).await?;
     Ok(json!({"id":id,"token":token}))
 }
-async fn password(plain: String, stored: Option<String>) -> Result<String, Error> {
+pub(super) async fn password(plain: String, stored: Option<String>) -> Result<String, Error> {
     if plain.len() > 512 || plain.chars().count() < 8 {
         return Err(bad("密码至少需要 8 个字符，最多 512 字节"));
     }
@@ -130,13 +130,20 @@ pub async fn setup(State(pool): State<PgPool>, Json(a): Json<Account>) -> Api {
 }
 pub async fn login(State(pool): State<PgPool>, Json(a): Json<Account>) -> Api {
     let (id, hash): (Uuid, String) =
-        sqlx::query_as("SELECT id,password FROM users WHERE username=$1")
+        sqlx::query_as("SELECT id,password FROM users WHERE username=$1 AND NOT disabled")
             .bind(a.username.trim())
             .fetch_optional(&pool)
             .await?
             .ok_or(LOGIN)?;
-    password(a.password, Some(hash)).await?;
+    let verified = password(a.password, Some(hash)).await?;
     let mut tx = pool.begin().await?;
+    // A reset or disable may have completed during password verification.
+    sqlx::query("SELECT id FROM users WHERE id=$1 AND password=$2 AND NOT disabled FOR SHARE")
+        .bind(id)
+        .bind(verified)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(LOGIN)?;
     sqlx::query("DELETE FROM credentials WHERE user_id=$1 AND expires_at<=now()")
         .bind(id)
         .execute(&mut *tx)
@@ -159,7 +166,9 @@ pub async fn create_user(State(pool): State<PgPool>, h: HeaderMap, Json(a): Json
     if !who.admin {
         return Err(DENIED);
     }
+    let username = a.username.trim().to_owned();
     insert(&mut tx, a, false).await?;
+    team::log(&mut tx, &who.name, &username, "create_user").await?;
     tx.commit().await?;
     Ok(Json(json!({})))
 }

@@ -25,12 +25,37 @@ export function ChatSettings({
   const [selection, setSelection] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [listError, setListError] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [tested, setTested] = useState<{ ok: boolean; message: string }>()
   const [manual, setManual] = useState(false)
   const options = models ?? (data?.model ? [data.model] : [])
   const selected = selection ?? data?.model ?? ''
-  const locked = data?.managed || action.busy || loading
+  const locked = data?.managed || action.busy || loading || testing
+  async function probe(form: HTMLFormElement) {
+    if (!selected.trim() || testing || !form.reportValidity()) return
+    setTested(undefined)
+    const params = data?.managed
+      ? { base_url: data.base_url }
+      : connection(new FormData(form))
+    setTesting(true)
+    try {
+      const result = await api<{ elapsed_ms: number }>('/settings/chat/test', {
+        ...params,
+        model: selected,
+      })
+      setTested({
+        ok: true,
+        message: '连接成功 · 对话和引用格式正常 · ' + result.elapsed_ms + ' ms',
+      })
+    } catch (e) {
+      setTested({ ok: false, message: (e as Error).message })
+    } finally {
+      setTesting(false)
+    }
+  }
 
   function resetList() {
+    setTested(undefined)
     setModels([])
     setSelection('')
     setManual(false)
@@ -48,6 +73,7 @@ export function ChatSettings({
     const address = form.elements.namedItem('base_url') as HTMLInputElement
     if (!address.reportValidity() || locked) return
     const values = new FormData(form)
+    setTested(undefined)
     setLoading(true)
     setListError('')
     try {
@@ -160,14 +186,20 @@ export function ChatSettings({
                 placeholder="输入服务商提供的模型 ID"
                 required
                 disabled={locked}
-                onChange={(e) => setSelection(e.target.value)}
+                onChange={(e) => {
+                  setSelection(e.target.value)
+                  setTested(undefined)
+                }}
               />
             ) : (
               <select
                 id="chat-model"
                 name="model"
                 value={selected}
-                onChange={(e) => setSelection(e.target.value)}
+                onChange={(e) => {
+                  setSelection(e.target.value)
+                  setTested(undefined)
+                }}
                 disabled={locked || !options.length}
                 required
               >
@@ -201,6 +233,24 @@ export function ChatSettings({
               </small>
             ) : null}
           </div>
+          <div className="row">
+            <button
+              type="button"
+              disabled={!selected.trim() || loading || testing || action.busy}
+              onClick={(e) => probe(e.currentTarget.form!)}
+            >
+              {testing ? '正在测试…' : '测试连接'}
+            </button>
+            <small>仅发送固定示例，不含项目资料。</small>
+          </div>
+          {tested &&
+            (tested.ok ? (
+              <p role="status" className="success">
+                {tested.message}
+              </p>
+            ) : (
+              <ErrorText message={tested.message} />
+            ))}
           <fieldset disabled={data.managed || action.busy}>
             <legend>允许使用 AI 问答的项目</legend>
             <p>

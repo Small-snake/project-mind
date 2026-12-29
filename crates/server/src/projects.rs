@@ -150,6 +150,9 @@ pub async fn change_member(
     if !(s.user.admin && m.username == s.user.name && m.role == "maintainer") {
         s.manage()?
     }
+    sqlx::query("SELECT pg_advisory_xact_lock(841919)")
+        .execute(&mut *s.tx)
+        .await?;
     let id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username=$1")
         .bind(&m.username)
         .fetch_one(&mut *s.tx)
@@ -167,7 +170,7 @@ pub async fn change_member(
         return Err(bad("角色无效"));
     }
     if !sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM members WHERE project_id=$1 AND role='maintainer')",
+        "SELECT EXISTS(SELECT FROM members m JOIN users u ON m.user_id=u.id WHERE m.project_id=$1 AND m.role='maintainer' AND NOT u.disabled)",
     )
     .bind(pid)
     .fetch_one(&mut *s.tx)
@@ -190,6 +193,13 @@ pub async fn issue(
     if n.write {
         s.contribute()?
     }
+    // Serialize issuance with password resets, then check the original session again.
+    sqlx::query("SELECT id FROM users WHERE id=$1 AND NOT disabled FOR SHARE")
+        .bind(s.user.id)
+        .fetch_optional(&mut *s.tx)
+        .await?
+        .ok_or(LOGIN)?;
+    identity(&mut s.tx, &h).await?;
     let result = auth::issue(&mut s.tx, s.user.id, Some(pid), label(&n.name)?, n.write).await?;
     s.audit(json!({"issued":result["id"],"write":n.write}))
         .await?;

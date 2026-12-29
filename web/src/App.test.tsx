@@ -44,6 +44,29 @@ function server(
         projects: ['a'],
         managed: false,
       })
+    if (url.pathname === '/api/users')
+      return respond([
+        { id: 'u', username: 'bob', admin: false, disabled: false },
+      ])
+    if (url.pathname === '/api/users/u') return respond({ ok: true })
+    if (url.pathname.endsWith('/audit'))
+      return respond({
+        entries: [
+          {
+            actor: 'alice',
+            event: { action: 'create_project' },
+            created_at: '2026-12-02T00:00:00Z',
+          },
+        ],
+        more: false,
+      })
+    if (url.pathname.endsWith('/chat/test'))
+      return respond({ ok: true, elapsed_ms: 21 })
+    if (url.pathname.endsWith('/categories')) return respond(['产品'])
+    if (url.pathname.endsWith('/conflicts'))
+      return respond([{ state: 'active', body: '7天' }])
+    if (url.pathname.endsWith('/import'))
+      return respond({ documents: 2, records: ['1', '2'] })
     const record = {
       id: 'r1',
       author: 'alice',
@@ -390,5 +413,87 @@ test('长原话节选按字符定位并保留完整原文入口', async () => {
   await screen.findByText('退款七天。')
   expect(screen.getAllByText('查看原文').at(-1)?.getAttribute('href')).toBe(
     '#/projects/a/records/original',
+  )
+})
+
+test('管理员可测试当前选择的模型，不必保存或授权项目', async () => {
+  const requests = server()
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByText('模型设置'))
+  await user.click(await screen.findByText('获取模型'))
+  await user.selectOptions(await screen.findByLabelText('问答模型'), 'beta')
+  await user.click(screen.getByText('测试连接'))
+  await screen.findByText(/连接成功/)
+  const sent = requests.mock.calls.find(([url]) => url.endsWith('/chat/test'))
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({
+    base_url: 'https://ai.company.test/v1',
+    model: 'beta',
+  })
+})
+test('项目支持分类筛选、预览多文件并一次提交', async () => {
+  const requests = server()
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByText('商城'))
+  await user.selectOptions(await screen.findByLabelText('知识分类'), '产品')
+  await waitFor(() =>
+    expect(
+      requests.mock.calls.some(([url]) =>
+        url.includes('category=' + encodeURIComponent('产品')),
+      ),
+    ).toBe(true),
+  )
+  await user.click(screen.getByText('批量导入'))
+  const files = ['a.md', 'b.markdown'].map(
+    (name) => new File(['  # 原话🧾\r\n'], name),
+  )
+  await user.upload(screen.getByLabelText('选择文档'), files)
+  await screen.findByText('a.md')
+  expect(requests.mock.calls.some(([url]) => url.endsWith('/import'))).toBe(
+    false,
+  )
+  await user.click(screen.getByText('确认导入'))
+  await waitFor(() =>
+    expect(requests.mock.calls.some(([url]) => url.endsWith('/import'))).toBe(
+      true,
+    ),
+  )
+  const sent = requests.mock.calls.find(([url]) => url.endsWith('/import'))
+  expect(
+    JSON.parse(String(sent?.[1]?.body)).documents.map(
+      (d: { text: string }) => d.text,
+    ),
+  ).toEqual(['  # 原话🧾\r\n', '  # 原话🧾\r\n'])
+})
+test('管理员可重置账号，维护者能查看本项目审计', async () => {
+  const requests = server()
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByText('账号管理'))
+  await user.click(await screen.findByText('重置密码'))
+  await user.type(screen.getByLabelText('新密码'), '12345678')
+  await user.click(screen.getByText('确认重置'))
+  await waitFor(() =>
+    expect(requests.mock.calls.some(([url]) => url === '/api/users/u')).toBe(
+      true,
+    ),
+  )
+  await user.click(screen.getByLabelText('关闭'))
+  await user.click(screen.getByText('商城'))
+  await user.click(await screen.findByText('审计日志'))
+  await screen.findByText('创建项目')
+})
+test('编辑同名规则提示内容差异，禁止直接发布', async () => {
+  server()
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByText('商城'))
+  await user.click(await screen.findByText('新建规则'))
+  await user.type(screen.getByLabelText('规则标题'), '期限')
+  await user.type(screen.getByLabelText('规则内容'), '15天')
+  await screen.findByText(/可能冲突/)
+  expect((screen.getByLabelText(/立即发布/) as HTMLInputElement).disabled).toBe(
+    true,
   )
 })

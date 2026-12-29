@@ -51,13 +51,16 @@ class Provider(BaseHTTPRequestHandler):
         self.reply(response)
 
     def chat(self, body):
-        assert self.headers["Authorization"] == "Bearer test-chat-only"
+        if self.headers.get("Authorization") != "Bearer test-chat-only":
+            return self.send_error(401, "secret upstream error")
         assert body["model"] == "fixture-chat" and body["stream"] is False
         assert [m["role"] for m in body["messages"]] == ["system", "user"]
         prompt = json.loads(body["messages"][1]["content"])
         assert "绝密" not in str(prompt["materials"])
         first = prompt["materials"][0]["text"]
-        if prompt["question"] in ("购买记录", "历史订单", "保留七天"):
+        if prompt["question"] == "连接测试的结果是什么？":
+            assert prompt["materials"] == [{"n":1,"rule":{"state":"note"},"text":"连接测试的结果为成功。"}]
+        elif prompt["question"] in ("购买记录", "历史订单", "保留七天"):
             assert "PM 确认历史订单保留七天。" in first and len(first) < 18000
         elif prompt["question"] == "独立确认":
             assert first == "独立确认的原话"

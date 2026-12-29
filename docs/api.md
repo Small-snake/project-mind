@@ -28,3 +28,20 @@ Below prefix /api/projects/{pid}. Session or single-project bearer token. Agent 
   - `{"action":"reject"}` leaves the current active version in place.
   - `{"action":"split","title":"New title"}` publishes under a different title.
 - Web hash #/projects/{pid}/records/{id} navigates directly to source with authorization.
+
+## Team administration
+
+All paths below include the API prefix. Account operations require an administrator session.
+
+- `GET /api/users` lists `id`, `username`, `admin` and `disabled`. `POST /api/users/{id}` takes `{"action":"reset","password":"…"}`, `{"action":"disable"}` or `{"action":"enable"}`. Reset and disable revoke all credentials.
+- `POST /api/settings/chat/test` takes `{base_url,model,key?}` and returns `{ok:true,elapsed_ms}`. A managed instance accepts only its configured URL/model and no key override. Uses synthetic evidence and does not save settings.
+- `GET /api/audit` lists account events. `GET /api/projects/{pid}/audit` lists project events for maintainer sessions only. Both accept optional `actor` (exact username) and `offset` and return `{entries:[{actor,event,created_at}],more}` with 50 entries per page.
+
+## Project documents
+
+Paths below are relative to `/api/projects/{pid}`.
+
+- `POST /import` requires a contributor or maintainer session. Send `{"documents":[{"source":"notes.md","text":"…","category":"Product"}]}`. The browser extracts text before submission. Limit 20 documents, 1 MiB UTF-8 combined and 140 characters per source. Returns the document count in `documents` and an ordered array of record IDs in `records`. All writes are atomic.
+- Records include nullable `category` (up to 40 characters). It is optional on import and capture. `POST /records/{id}/category` accepts `{"category":null}` to clear or a string to set it. Maintainers only.
+- `GET /categories` lists distinct project categories. `GET /search?category=...` filters records and rules citing at least one matching record before pagination in all search modes.
+- `GET /conflicts?title=...` returns up to ten active or pending versions with the same title, including only title, state and body. A pending Version has `conflict:true` when another active or pending version has that title and a different body.

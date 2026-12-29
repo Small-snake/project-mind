@@ -136,17 +136,37 @@ impl Chat {
         if s.projects.is_empty() && s.base_url.is_empty() && s.model.is_empty() && key.is_empty() {
             return Ok(None);
         }
-        let model = label(&s.model)?.to_owned();
-        let (endpoint, client) = model_api(&s.base_url, "chat/completions", &key, 45)?;
+        let chat = Self::connect(&s.base_url, &s.model, key)?;
         if s.projects.is_empty() {
             return Ok(None);
         }
-        Ok(Some(Arc::new(Self {
+        Ok(Some(Arc::new(chat)))
+    }
+    fn connect(base: &str, model: &str, key: String) -> Result<Self, Error> {
+        let model = label(model)?.to_owned();
+        let (endpoint, client) = model_api(base, "chat/completions", &key, 45)?;
+        Ok(Self {
             endpoint,
-            model,
-            key,
             client,
-        })))
+            key,
+            model,
+        })
+    }
+    pub async fn probe(base: &str, model: &str, key: String) -> Result<(), Error> {
+        let chat = Self::connect(base, model, key)?;
+        let example = json!({"n":1,"rule":{"state":"note"},"text":"连接测试的结果为成功。"});
+        let err = || {
+            Error(
+                StatusCode::BAD_GATEWAY,
+                "测试失败，请检查地址、密钥及模型的对话和 JSON 输出能力",
+            )
+        };
+        let reply = chat
+            .complete("连接测试的结果是什么？", &[example])
+            .await
+            .map_err(|_| err())?;
+        cited(reply, &[json!({})]).map_err(|_| err())?;
+        Ok(())
     }
     async fn complete(&self, question: &str, materials: &[Value]) -> Result<Completion, Error> {
         let data = json!({"question":question,"materials":materials});

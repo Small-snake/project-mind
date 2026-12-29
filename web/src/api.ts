@@ -20,6 +20,7 @@ export interface User {
 export interface Source {
   id: string
   text: string
+  category?: string | null
   excerpt_start?: number
   excerpt_end?: number
   source: string
@@ -33,6 +34,7 @@ export interface Version {
   state: 'active' | 'pending' | 'superseded' | 'rejected'
   author: string
   created_at: string
+  conflict?: boolean
   evidence: Source[]
 }
 export type SearchMode = 'hybrid' | 'keyword' | 'semantic'

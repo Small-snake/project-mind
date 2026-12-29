@@ -123,6 +123,7 @@ class ProjectMindSmoke(unittest.TestCase):
         api(shop + "/versions", writer, rule("新规则", "15天", second), denied=True)
         pending = api(shop + "/versions", writer, proposal)
         self.assertEqual(pending["state"], "pending")
+        self.assertTrue(pending["conflict"])
         self.assertEqual(pending["evidence"], [second])
         self.assertCountEqual(api(shop + search, reader)["versions"], [old, scope, pending])
 
@@ -134,7 +135,7 @@ class ProjectMindSmoke(unittest.TestCase):
         decide = shop + "/versions/" + pending["id"] + "/decision"
         api(decide, writer, {"action": "approve", "expected_active_id": old["id"]}, denied=True)
         api(decide, admin, {"action": "approve", "expected_active_id": old["id"]})
-        active = dict(pending, state="active")
+        active = dict(pending, state="active", conflict=False)
         previous = dict(old, state="superseded")
         self.assertCountEqual(api(shop + search, lookup)["versions"], [scope, active])
         self.assertEqual(scope["evidence"], [first])

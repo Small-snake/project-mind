@@ -6,6 +6,8 @@ Keep requirements, business rules and original discussions on one internal site.
 
 [简体中文](README.md) · [Search settings](docs/search.md) · [CLI & MCP](crates/cli/README.md) · [HTTP API](docs/api.md) · [Apache-2.0](LICENSE)
 
+Existing installations need a schema upgrade. With the database running, back up first with `sh scripts/backup.sh "$HOME/before-team.dump"`, pull the new code, run `sh scripts/upgrade-team.sh` and then `docker compose up -d --build`. New databases initialize automatically.
+
 ## Deploy with Docker
 
 On the host, install Git and Docker with Compose v2. Run these commands once for the whole team.
@@ -48,6 +50,12 @@ Members of a project share its knowledge. System administrators can see all proj
 3. Copy the Store record link and open it as Zhou. Access should be denied. Only Warehouse should appear in Zhou’s project list.
 
 Keyword, semantic and hybrid search follow the same permissions. Rules link back to original records with author, timestamp and source. ProjectMind retrieves evidence. Third-party AI clients control what they quote and send to their models.
+
+## Working with a team
+
+Contributors and maintainers can preview and import up to 20 Markdown, DOCX and text PDF files at once. Browsers extract text locally. Check the preview before committing, particularly for PDFs. Scans require separate OCR. Filter by category to see records and the rules citing them. Differences between active and proposed rules with the same title prompt a review.
+
+Maintainers can inspect project audit entries. Administrators can test a chat model using synthetic material, manage accounts, and review account events. Resetting a password or disabling an account revokes its sessions and project tokens.
 
 ## Optional CLI, search and AI answers
 

@@ -13,6 +13,7 @@ pub struct Search {
     offset: u32,
     state: Option<String>,
     mode: Option<String>,
+    category: Option<String>,
 }
 type Page = (Vec<Value>, Vec<Value>);
 
@@ -58,6 +59,7 @@ pub async fn for_question(
             offset: 0,
             state: None,
             mode: None,
+            category: None,
         },
         true,
     )
@@ -75,6 +77,7 @@ async fn retrieve(
     if query.q.len() > 512 || query.q.contains('\0') {
         return Err(bad("搜索词无效或过长"));
     }
+    let category = query.category.as_deref().map(label).transpose()?;
     let requested = match query.mode.as_deref() {
         None | Some("hybrid") => "hybrid",
         Some("semantic") => "semantic",
@@ -131,6 +134,7 @@ async fn retrieve(
                         .bind(&pattern)
                         .bind(offset)
                         .bind(question)
+                        .bind(category)
                         .fetch_all(&mut *s.tx)
                         .await?;
                     let page = hydrate(&mut s, ids).await?;
@@ -150,7 +154,7 @@ async fn retrieve(
     }
     let (mut records, mut versions) = match vector_page {
         Some(page) => page,
-        None => keyword(&mut s, &pattern, pending, offset, question).await?,
+        None => keyword(&mut s, &pattern, pending, offset, question, category).await?,
     };
     let more = records.len() > 50 || versions.len() > 50;
     records.truncate(50);
@@ -194,6 +198,7 @@ async fn keyword(
     pending: bool,
     offset: i64,
     question: bool,
+    category: Option<&str>,
 ) -> Result<Page, Error> {
     let pid = s.pid;
     let records: Vec<Value> = if pending {
@@ -201,11 +206,13 @@ async fn keyword(
     } else {
         sqlx::query_scalar("SELECT to_jsonb(r)-'project_id' FROM records r
         WHERE project_id=$1 AND lower(text) LIKE lower($2) ESCAPE '!'
-        AND (NOT $4 OR NOT EXISTS (SELECT FROM evidence e WHERE e.project_id=$1 AND e.record_id=r.id))
+        AND ($5::text IS NULL OR r.category=$5) AND (NOT $4 OR NOT EXISTS (SELECT FROM evidence e WHERE e.project_id=$1 AND e.record_id=r.id))
         ORDER BY created_at DESC,id LIMIT 51 OFFSET $3")
-        .bind(pid).bind(pattern).bind(offset).bind(question).fetch_all(&mut *s.tx).await?
+        .bind(pid).bind(pattern).bind(offset).bind(question).bind(category).fetch_all(&mut *s.tx).await?
     };
-    let sql=format!("{VERSION} AND v.state IN ('active','pending') AND (NOT $3 OR v.state='pending') AND (NOT $5 OR v.state='active') AND
+    let sql=format!("{VERSION} AND v.state IN ('active','pending') AND (NOT $3 OR v.state='pending') AND (NOT $5 OR v.state='active')
+        AND ($6::text IS NULL OR EXISTS(SELECT FROM evidence e JOIN records r ON (r.project_id,r.id)=(e.project_id,e.record_id)
+          WHERE e.project_id=v.project_id AND e.version_id=v.id AND r.category=$6)) AND
         (lower(v.title) LIKE lower($2) ESCAPE '!' OR lower(v.body) LIKE lower($2) ESCAPE '!' OR EXISTS(
         SELECT FROM evidence e JOIN records r ON (r.project_id,r.id)=(e.project_id,e.record_id)
         WHERE (e.project_id,e.version_id)=(v.project_id,v.id) AND lower(r.text) LIKE lower($2) ESCAPE '!'))
@@ -216,6 +223,7 @@ async fn keyword(
         .bind(pending)
         .bind(offset)
         .bind(question)
+        .bind(category)
         .fetch_all(&mut *s.tx)
         .await?;
     Ok((records, versions))

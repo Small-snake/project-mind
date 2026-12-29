@@ -3,8 +3,9 @@ use projects::{exclusive, scope};
 
 #[derive(Deserialize)]
 pub struct Capture {
-    text: String,
-    source: Option<String>,
+    pub text: String,
+    pub source: Option<String>,
+    pub category: Option<String>,
 }
 pub async fn record(
     State(pool): State<PgPool>,
@@ -18,8 +19,9 @@ pub async fn record(
         return Err(bad("原文不能为空或超过 64 KiB"));
     }
     let source = label(input.source.as_deref().unwrap_or("手动记录"))?;
-    let row:Value=sqlx::query_scalar("INSERT INTO records(project_id,text,source,author) VALUES($1,$2,$3,$4) RETURNING to_jsonb(records)-'project_id'")
-        .bind(pid).bind(input.text).bind(source).bind(&s.user.name).fetch_one(&mut *s.tx).await?;
+    let row = documents::insert(&mut s, &input.text, source, input.category.as_deref()).await?;
+    s.audit(json!({"action":"record","record":row["id"]}))
+        .await?;
     s.tx.commit().await?;
     Ok(Json(row))
 }
@@ -40,13 +42,16 @@ pub async fn source(
 }
 // One evidence renderer for creation, search, and history. RLS also applies to the join.
 pub(crate) const VERSION: &str =
-    "SELECT (to_jsonb(v)-'project_id') || jsonb_build_object('evidence',
+    "SELECT (to_jsonb(v)-'project_id') || jsonb_build_object('conflict',
+ v.state='pending' AND EXISTS(SELECT FROM versions other WHERE other.project_id=v.project_id
+ AND other.title=v.title AND other.state IN ('active','pending') AND other.body<>v.body),
+ 'evidence',
  (SELECT jsonb_agg(to_jsonb(r)-'project_id' ORDER BY e.position)
   FROM evidence e JOIN records r ON (r.project_id,r.id)=(e.project_id,e.record_id)
   WHERE (e.project_id,e.version_id)=(v.project_id,v.id))) FROM versions v WHERE v.project_id=$1";
 #[derive(Deserialize)]
 pub struct History {
-    title: String,
+    pub title: String,
 }
 pub async fn history(
     State(pool): State<PgPool>,

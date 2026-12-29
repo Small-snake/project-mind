@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
   Settings2,
+  UsersRound,
+  ScrollText,
   ArrowRight,
   FolderOpen,
   Plus,
@@ -23,6 +25,7 @@ import {
   type Project,
 } from './api'
 import { Brand, ErrorText, LayersArt, Loading, Modal, CopyText } from './ui'
+import { Audit, Accounts } from './Team'
 import { Knowledge } from './Knowledge'
 import { ChatSettings } from './ChatSettings'
 import { Settings } from './Settings'
@@ -271,6 +274,15 @@ function Workspace({
                   项目成员
                 </a>
               )}
+              {maintainer && (
+                <a
+                  className={page === 'audit' ? 'active' : ''}
+                  href={base + '/audit'}
+                >
+                  <ScrollText />
+                  审计日志
+                </a>
+              )}
               <a
                 className={page === 'tokens' ? 'active' : ''}
                 href={base + '/tokens'}
@@ -290,6 +302,12 @@ function Workspace({
             <button onClick={() => setCreate('chat')}>
               <Settings2 />
               模型设置
+            </button>
+          )}
+          {me.admin && !project && (
+            <button onClick={() => setCreate('accounts')}>
+              <UsersRound />
+              账号管理
             </button>
           )}
           {me.admin && (
@@ -385,7 +403,14 @@ function Workspace({
               {project.name} <span>{roles[project.role]}</span>
               <CopyText text={project.id} label="复制项目 ID" />
             </div>
-            {settings ? (
+            {maintainer && page === 'audit' ? (
+              <section key={hash}>
+                <header>
+                  <h1>审计日志</h1>
+                </header>
+                <Audit base={projectPath(project.id)} />
+              </section>
+            ) : settings ? (
               <Settings
                 key={hash}
                 project={project}
@@ -404,6 +429,9 @@ function Workspace({
           </>
         )}
       </main>
+      {create === 'accounts' && me.admin && (
+        <Accounts username={me.username} close={() => setCreate('')} />
+      )}
       {create === 'chat' && me.admin && (
         <ChatSettings projects={me.projects} close={() => setCreate('')} />
       )}

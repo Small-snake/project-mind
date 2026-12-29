@@ -186,3 +186,36 @@ pub async fn save(
     .await
     .map_err(|_| INTERNAL)?
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Probe {
+    base_url: String,
+    model: String,
+    key: Option<String>,
+}
+pub async fn test(
+    State(pool): State<PgPool>,
+    Extension(provider): Extension<Provider>,
+    h: HeaderMap,
+    Json(input): Json<Probe>,
+) -> Api {
+    admin(&pool, &h).await?.rollback().await?;
+    let base = input.base_url.trim();
+    let key = {
+        let config = provider.0.read().map_err(|_| INTERNAL)?;
+        if config.file.is_none()
+            && (base != config.settings.base_url
+                || input.model != config.settings.model
+                || input.key.is_some())
+        {
+            return Err(DENIED);
+        }
+        config.resolve_key(base, input.key)?.unwrap_or_default()
+    };
+    let start = std::time::Instant::now();
+    Chat::probe(base, &input.model, key).await?;
+    Ok(Json(
+        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis()}),
+    ))
+}

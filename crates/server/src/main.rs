@@ -1,11 +1,13 @@
 mod auth;
 mod chat;
 mod chat_settings;
+mod documents;
 mod embedding;
 mod indexer;
 mod knowledge;
 mod projects;
 mod search;
+mod team;
 
 use axum::{
     Json, Router,
@@ -69,6 +71,14 @@ fn routes(pool: PgPool, model: embedding::Provider) -> Router {
         )
         .route("/tokens", get(projects::tokens).post(projects::issue))
         .route("/tokens/{id}", delete(projects::revoke))
+        .route("/audit", get(team::project_log))
+        .route("/categories", get(documents::categories))
+        .route("/conflicts", get(documents::conflicts))
+        .route("/records/{id}/category", post(documents::classify))
+        .route(
+            "/import",
+            post(documents::import).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
         .route("/records", post(knowledge::record))
         .route("/records/{id}", get(knowledge::source))
         .route("/search", get(search::search))
@@ -88,7 +98,10 @@ fn routes(pool: PgPool, model: embedding::Provider) -> Router {
         .route("/setup", post(auth::setup))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
-        .route("/users", post(auth::create_user))
+        .route("/users", get(team::accounts).post(auth::create_user))
+        .route("/users/{id}", post(team::change))
+        .route("/audit", get(team::account_log))
+        .route("/settings/chat/test", post(chat_settings::test))
         .route("/me", get(projects::me))
         .route("/projects", post(projects::create))
         .nest("/projects/{pid}", scoped)
@@ -114,6 +127,10 @@ async fn main() {
     let valid:bool=sqlx::query_scalar("SELECT current_user='pmind_app' AND NOT rolsuper AND NOT rolbypassrls AND row_security_active('records') FROM pg_roles WHERE rolname=current_user")
         .fetch_one(&pool).await.expect("schema unavailable");
     assert!(valid, "runtime must use restricted role with RLS");
+    sqlx::query("SELECT disabled,category FROM users,records,account_audit LIMIT 0")
+        .execute(&pool)
+        .await
+        .expect("Run sh scripts/upgrade-team.sh before upgrading an existing database");
     let model = embedding::Embedder::configure();
     if let Some(m) = &model {
         let ready:bool=sqlx::query_scalar("SELECT CASE WHEN to_regclass('search_items') IS NULL THEN false ELSE row_security_active('search_items'::text) END").fetch_one(&pool).await.unwrap_or(false);

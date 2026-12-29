@@ -1,6 +1,8 @@
+import { Category, Import } from './Import'
 import { useEffect, useState } from 'react'
 import {
   BookOpen,
+  FileUp,
   MessagesSquare,
   History,
   Plus,
@@ -51,6 +53,7 @@ function Evidence({ record, base }: { record: Source; base: string }) {
       <div className="row">
         <Quote />
         <strong>{record.source}</strong>
+        {record.category && <span className="tag">{record.category}</span>}
         {meta(record)}
       </div>
       {excerpt && <small>原文节选 · 可打开原文查看完整上下文</small>}
@@ -82,6 +85,9 @@ function Rule({
       <div className="row">
         <span className={'tag ' + item.state}>{states[item.state]}</span>
         <h3>{item.title}</h3>
+        {item.conflict && (
+          <span className="conflict">同名规则内容不同，请核对</span>
+        )}
       </div>
       {meta(item)}
       <div className="text">{item.body}</div>
@@ -96,6 +102,8 @@ function Rule({
 }
 
 type Panel =
+  | { type: 'import' }
+  | { type: 'category'; record: Source }
   | { type: 'capture' }
   | { type: 'ask' }
   | { type: 'edit'; record?: Source; title?: string }
@@ -170,11 +178,51 @@ function Ask({
   )
 }
 
+function Classify({
+  base,
+  close,
+  done,
+  record,
+  categories,
+}: FormProps & { record: Source; categories: string[] }) {
+  const action = useAction()
+  return (
+    <Modal title="修改分类" close={close} busy={action.busy}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          const category =
+            String(
+              new FormData(e.currentTarget).get('category') || '',
+            ).trim() || null
+          action.run(async () => {
+            await api(base + '/records/' + record.id + '/category', {
+              category,
+            })
+            done('分类已更新')
+          })
+        }}
+      >
+        <p>{record.source} · 留空即可移除分类，原文内容保持不变。</p>
+        <Category categories={categories} initial={record.category || ''} />
+        <ErrorText message={action.error} />
+        <button disabled={action.busy} className="primary">
+          保存分类
+        </button>
+      </form>
+    </Modal>
+  )
+}
+
 function Capture({
+  categories,
   base,
   close,
   saved,
-}: Pick<FormProps, 'base' | 'close'> & { saved: (r: Source) => void }) {
+}: Pick<FormProps, 'base' | 'close'> & {
+  categories: string[]
+  saved: (r: Source) => void
+}) {
   const { busy, run, error } = useAction()
   return (
     <Modal title="记录原话" close={close} busy={busy}>
@@ -185,7 +233,13 @@ function Capture({
           const text = data.get('text')
           const source = String(data.get('source')).trim() || undefined
           run(async () =>
-            saved(await api<Source>(base + '/records', { text, source })),
+            saved(
+              await api<Source>(base + '/records', {
+                text,
+                source,
+                category: data.get('category') || undefined,
+              }),
+            ),
           )
         }}
       >
@@ -202,6 +256,7 @@ function Capture({
           来源（可选）
           <input name="source" placeholder="例如，需求评审会议" />
         </label>
+        <Category categories={categories} />
         <small>原话保存后无法编辑。如有更正，请追加一条记录。</small>
         <ErrorText message={error} />
         <button className="primary" disabled={busy}>
@@ -348,6 +403,22 @@ function Editor({
   maintainer,
   initial,
 }: FormProps & { initial: Extract<Panel, { type: 'edit' }> }) {
+  const [title, setTitle] = useState(initial.title || '')
+  const [body, setBody] = useState('')
+  const [key, lookup] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => lookup(title.trim()), 250)
+    return () => clearTimeout(timer)
+  }, [title])
+  const { data: related, error: checkError } = useGet<
+    Pick<Version, 'body' | 'state'>[]
+  >(
+    key && key === title.trim()
+      ? base + '/conflicts?title=' + encodeURIComponent(key)
+      : '',
+  )
+  const changes = related?.filter((v) => v.body.trim() !== body.trim()) || []
+  const existing = related?.some((v) => v.state === 'active')
   const [selected, select] = useState<Source[]>(
     initial.record ? [initial.record] : [],
   )
@@ -390,7 +461,8 @@ function Editor({
             name="title"
             required
             readOnly={!!initial.title}
-            defaultValue={initial.title}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
             placeholder="相同标题会归入同一条规则"
           />
         </label>
@@ -398,6 +470,8 @@ function Editor({
           规则内容
           <textarea
             name="body"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
             required
             rows={3}
             placeholder="描述一条可独立变更的业务规则"
@@ -434,9 +508,34 @@ function Editor({
           )}
         </div>
         <Pager offset={offset} move={move} more={data?.more} />
+        {checkError && (
+          <ErrorText message="暂时无法检查同名规则，请在提交前核对版本历史。" />
+        )}
+        {!!related?.length && (
+          <div className="conflict">
+            <strong>
+              {body.trim() && changes.length
+                ? '可能冲突 · 同名规则内容不同'
+                : '已有同名规则，请核对后提交'}
+            </strong>
+            {related.slice(0, 3).map((v, i) => (
+              <details key={i}>
+                <summary>
+                  {states[v.state]} · {v.body.slice(0, 48)}
+                </summary>
+                <div className="text">{v.body}</div>
+              </details>
+            ))}
+          </div>
+        )}
         {maintainer && !initial.title && (
           <label className="check">
-            <input type="checkbox" name="publish" />
+            <input
+              type="checkbox"
+              name="publish"
+              disabled={!!existing}
+              key={String(!!existing)}
+            />
             立即发布（仅限全新标题）
           </label>
         )}
@@ -564,17 +663,24 @@ export function Knowledge({
   const [rev, refresh] = useState(0)
   const { input, query, offset, move, submit } = useSearchInput()
   const [mode, setMode] = useState<SearchMode>()
+  const [category, setCategory] = useState('')
+  const { data: categories = [], error: categoryError } = useGet<string[]>(
+    base + '/categories',
+    rev,
+  )
   const [filter, setFilter] = useState('全部')
   const [chatEnabled, setChatEnabled] = useState(false)
   const maintainer = project.role === 'maintainer'
   const write = maintainer || project.role === 'contributor'
   const source = useGet<Source>(
     sourceId ? base + '/records/' + encodeURIComponent(sourceId) : '',
+    rev,
   )
   const { data, error } = useGet<Results>(
     sourceId
       ? ''
-      : resultsPath(base, query, offset, review ? 'keyword' : mode, review),
+      : resultsPath(base, query, offset, review ? 'keyword' : mode, review) +
+          (category ? '&category=' + encodeURIComponent(category) : ''),
     rev,
   )
   useEffect(() => {
@@ -603,13 +709,23 @@ export function Knowledge({
   function build(r: Source) {
     return (
       write && (
-        <button
-          className="link"
-          onClick={() => show({ type: 'edit', record: r })}
-        >
-          <BookOpen />
-          基于原话建规则
-        </button>
+        <div className="row">
+          {maintainer && (
+            <button
+              className="link"
+              onClick={() => show({ type: 'category', record: r })}
+            >
+              修改分类
+            </button>
+          )}
+          <button
+            className="link"
+            onClick={() => show({ type: 'edit', record: r })}
+          >
+            <BookOpen />
+            基于原话建规则
+          </button>
+        </div>
       )
     )
   }
@@ -627,6 +743,10 @@ export function Knowledge({
             )}
             {write && (
               <>
+                <button onClick={() => show({ type: 'import' })}>
+                  <FileUp />
+                  批量导入
+                </button>
                 <button onClick={() => show({ type: 'edit' })}>
                   <Plus />
                   新建规则
@@ -695,22 +815,42 @@ export function Knowledge({
               }}
             />
           )}
-          {!review && (
-            <div className="tabs">
-              {['全部', '规则', '原话'].map((f) => (
-                <button
-                  key={f}
-                  aria-pressed={filter === f}
-                  onClick={() => {
-                    setFilter(f)
-                    move(0)
-                  }}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
-          )}
+          <ErrorText message={categoryError} />
+          <div className="tabs knowledge-tabs">
+            {!review && (
+              <>
+                {['全部', '规则', '原话'].map((f) => (
+                  <button
+                    key={f}
+                    aria-pressed={filter === f}
+                    onClick={() => {
+                      setFilter(f)
+                      move(0)
+                    }}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </>
+            )}
+            {(categories.length > 0 || category) && (
+              <select
+                aria-label="知识分类"
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value)
+                  move(0)
+                }}
+              >
+                <option value="">全部分类</option>
+                {Array.from(
+                  new Set([...categories, ...(category ? [category] : [])]),
+                ).map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            )}
+          </div>
           {!data ? (
             <Loading error={error} />
           ) : !versions.length && !records.length ? (
@@ -805,11 +945,36 @@ export function Knowledge({
       {panel?.type === 'ask' && (
         <Ask base={base} close={form.close} initial={input.value} />
       )}
+      {panel?.type === 'category' && (
+        <Classify
+          {...form}
+          record={panel.record}
+          categories={categories}
+          done={(msg) => {
+            setCategory('')
+            form.done(msg)
+          }}
+        />
+      )}
+      {panel?.type === 'import' && (
+        <Import
+          {...form}
+          categories={categories}
+          done={(msg) => {
+            submit('')
+            setCategory('')
+            setFilter('全部')
+            form.done(msg)
+          }}
+        />
+      )}
       {panel?.type === 'capture' && (
         <Capture
+          categories={categories}
           {...form}
           saved={() => {
             submit('')
+            setCategory('')
             setFilter('全部')
             form.done('原话已保存')
           }}
