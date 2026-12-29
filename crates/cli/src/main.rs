@@ -5,7 +5,7 @@ mod output;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use output::{Matches, Record, Reply, Version};
-use reqwest::{Client, Url, redirect::Policy};
+use reqwest::{Client, Url};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io::Write, time::Duration};
@@ -180,9 +180,9 @@ impl Api {
     }
     fn new(trusted: String, project: Uuid, token: String) -> Result<Self> {
         ensure!(!token.trim().is_empty(), "Empty PMIND_TOKEN");
-        let http = Client::builder()
+        let http = pmind_http::builder()
+            .map_err(anyhow::Error::msg)?
             .timeout(Duration::from_secs(20))
-            .redirect(Policy::none())
             .build()?;
         Ok(Self {
             http,

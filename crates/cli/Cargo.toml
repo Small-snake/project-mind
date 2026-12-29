@@ -1,9 +1,10 @@
 [package]
 name = "pmind"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
+pmind-http = { path = "../http" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }

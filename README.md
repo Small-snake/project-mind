@@ -4,7 +4,7 @@
 
 把各项目的需求、业务规则和讨论原文放在同一个内网站点。普通用户只看得到自己加入的项目，每次搜索只查当前项目。新增项目时，在网页上建项目、分配成员即可。
 
-[团队部署指南](README.zh-CN.md) · [检索配置](docs/search.md) · [百万条检索实测](bench/README.md) · [CLI 与 MCP](crates/cli/README.md) · [English](README.en.md) · [Apache-2.0](LICENSE)
+[v0.3.0 更新说明](docs/releases/v0.3.0.md) · [团队部署指南](README.zh-CN.md) · [检索配置](docs/search.md) · [百万条检索实测](bench/README.md) · [CLI 与 MCP](crates/cli/README.md) · [English](README.en.md) · [Apache-2.0](LICENSE)
 
 已有部署请先按[升级步骤](README.zh-CN.md#4-重启备份与更新)备份并更新数据库。新部署自动初始化。
 

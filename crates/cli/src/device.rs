@@ -89,8 +89,8 @@ fn prompt(text: &str) -> Result<String> {
     Ok(line.trim().into())
 }
 fn client() -> Result<Client> {
-    Ok(Client::builder()
-        .redirect(Policy::none())
+    Ok(pmind_http::builder()
+        .map_err(anyhow::Error::msg)?
         .timeout(Duration::from_secs(15))
         .build()?)
 }

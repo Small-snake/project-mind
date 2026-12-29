@@ -4,7 +4,7 @@
 
 Keep requirements, business rules and original discussions on one internal site. Team members see only the projects they belong to. Every search stays in the selected project, even for users who belong to several. Adding a project takes a few clicks in the web UI.
 
-[简体中文](README.md) · [Search settings](docs/search.md) · [Search benchmarks](bench/README.md) · [CLI & MCP](crates/cli/README.md) · [HTTP API](docs/api.md) · [Apache-2.0](LICENSE)
+[简体中文](README.md) · [Private CA and recovery](docs/operations.md) · [Search settings](docs/search.md) · [Search benchmarks](bench/README.md) · [CLI & MCP](crates/cli/README.md) · [HTTP API](docs/api.md) · [Apache-2.0](LICENSE)
 
 Existing installations need a schema upgrade. With the database running, back up first with `sh scripts/backup.sh "$HOME/before-team.dump"`, pull the new code, run `sh scripts/upgrade-team.sh && sh scripts/upgrade-performance.sh` and then `docker compose up -d --build`. New databases initialize automatically.
 

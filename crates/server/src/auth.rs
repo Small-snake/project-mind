@@ -153,10 +153,20 @@ pub async fn login(State(pool): State<PgPool>, Json(a): Json<Account>) -> Api {
     Ok(Json(result))
 }
 pub async fn logout(State(pool): State<PgPool>, h: HeaderMap) -> Api {
-    sqlx::query("DELETE FROM credentials WHERE digest=$1")
-        .bind(token_hash(&h)?)
-        .execute(&pool)
-        .await?;
+    let mut tx = pool.begin().await?;
+    // Only the request that actually removed a project token emits an event.
+    let removed: Option<(Uuid, Option<Uuid>, String)> = sqlx::query_as(
+        "DELETE FROM credentials c USING users u WHERE c.digest=$1 AND c.user_id=u.id
+         RETURNING c.id,c.project_id,u.username",
+    )
+    .bind(token_hash(&h)?)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((id, Some(pid), actor)) = removed {
+        projects::set_scope(&mut tx, pid).await?;
+        projects::audit(&mut tx, pid, &actor, json!({"revoked":id})).await?;
+    }
+    tx.commit().await?;
     Ok(Json(json!({})))
 }
 pub async fn create_user(State(pool): State<PgPool>, h: HeaderMap, Json(a): Json<Account>) -> Api {

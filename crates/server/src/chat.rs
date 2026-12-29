@@ -62,8 +62,8 @@ fn model_api(base: &str, path: &str, key: &str, timeout: u64) -> Result<(Url, Cl
     let url = endpoint(base, path).ok_or(bad(
         "请使用 HTTPS API 地址或本机模型地址，地址中不能包含凭据或查询参数",
     ))?;
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let client = pmind_http::builder()
+        .map_err(bad)?
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(timeout))
         .build()
@@ -304,36 +304,67 @@ pub async fn ask(
     .fetch_all(&mut *scope.tx)
     .await?;
     scope.tx.rollback().await?;
-    let mut materials = Vec::new();
-    let mut records = Vec::new();
-    let mut budget = 18000;
-    let mut active = HashSet::new();
-    let mut add = |r: &Value, rule: Value| {
-        if materials.len() >= 8 {
-            return;
-        }
-        let chunk = r["id"].as_str().and_then(|id| best_chunks.get(id)).copied();
-        if let Some((entry, record, size)) =
-            material(r, rule, materials.len() + 1, question, chunk, budget)
-        {
-            budget -= size;
-            materials.push(entry);
-            records.push(record);
-        }
-    };
+    // Sort before applying either budget. Preserve retrieval order on ties.
+    let mut candidates = Vec::new();
     for v in versions.iter().filter(|v| v["state"] == "active") {
-        active.insert(serde_json::from_value::<Uuid>(v["id"].clone()).map_err(|_| INTERNAL)?);
         for r in v["evidence"].as_array().ok_or(INTERNAL)? {
-            add(
-                r,
-                json!({"state":"active","title":v["title"],"body":v["body"]}),
-            );
+            candidates.push((r, Some(v)));
         }
     }
     for r in &notes {
         let id: Uuid = serde_json::from_value(r["id"].clone()).map_err(|_| INTERNAL)?;
         if !linked.contains(&id) {
-            add(r, json!({"state":"note"}))
+            candidates.push((r, None));
+        }
+    }
+    let query = question.to_lowercase();
+    let chunk = |r: &Value| r["id"].as_str().and_then(|id| best_chunks.get(id)).copied();
+    let distance = |r: &Value| chunk(r).map_or(f64::INFINITY, |(_, d)| d);
+    candidates.sort_by(|(a, _), (b, _)| distance(a).total_cmp(&distance(b)));
+    // Stable sort: exact originals first, then evidence of a literal rule
+    // hit, then semantic hits. Within each tier keep the nearest chunk first.
+    let matches = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|t| t.to_lowercase().contains(&query))
+    };
+    candidates.sort_by_cached_key(|(r, version)| {
+        if matches(&r["text"]) {
+            0
+        } else if version.is_some_and(|v| matches(&v["title"]) || matches(&v["body"])) {
+            1
+        } else {
+            2
+        }
+    });
+
+    let mut materials = Vec::new();
+    let mut records = Vec::new();
+    let mut budget = 18000;
+    let mut active = HashSet::new();
+    let mut standalone = Vec::new();
+    for (r, version) in candidates {
+        if materials.len() >= 8 {
+            break;
+        }
+        let rule = match version {
+            Some(v) => json!({"state":"active","title":v["title"],"body":v["body"]}),
+            None => json!({"state":"note"}),
+        };
+        let best = chunk(r).map(|(i, _)| i);
+        if let Some((entry, record, size)) =
+            material(r, rule, materials.len() + 1, question, best, budget)
+        {
+            if let Some(v) = version {
+                active
+                    .insert(serde_json::from_value::<Uuid>(v["id"].clone()).map_err(|_| INTERNAL)?);
+            } else {
+                standalone
+                    .push(serde_json::from_value::<Uuid>(r["id"].clone()).map_err(|_| INTERNAL)?);
+            }
+            budget -= size;
+            materials.push(entry);
+            records.push(record);
         }
     }
     if records.is_empty() {
@@ -350,17 +381,23 @@ pub async fn ask(
     current()?;
     // Access may have changed during the model request.
     let mut auth = projects::scope(&pool, &h, pid).await?;
-    if !active.is_empty() {
-        let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM versions WHERE project_id=$1 AND id=ANY($2) AND state='active'",
-        )
-        .bind(pid)
-        .bind(active.iter().copied().collect::<Vec<_>>())
-        .fetch_one(&mut *auth.tx)
-        .await?;
-        if n as usize != active.len() {
-            return Err(Error(StatusCode::CONFLICT, "规则已更新，请重新提问"));
-        }
+    // Validate exactly the materials sent, in one database snapshot. A note
+    // attached to any version is no longer eligible as standalone evidence.
+    let valid: bool = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM versions WHERE project_id=$1 AND id=ANY($2)
+                 AND state='active') = cardinality($2)
+         AND NOT EXISTS (SELECT FROM evidence WHERE project_id=$1 AND record_id=ANY($3))",
+    )
+    .bind(pid)
+    .bind(active.into_iter().collect::<Vec<_>>())
+    .bind(standalone)
+    .fetch_one(&mut *auth.tx)
+    .await?;
+    if !valid {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "规则或原话关联已更新，请重新提问",
+        ));
     }
     Ok(Json(cited(reply, &records)?))
 }

@@ -15,7 +15,7 @@ def check_agent(project, token, original):
         "test", project,
     ]
     with subprocess.Popen(command, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        assert json.loads(proc.stdout.readline())["records"][0]["text"] == original
+        cli = json.loads(proc.stdout.readline())
 
         def rpc(method, params, request_id=None):
             msg = {"jsonrpc": "2.0", "method": method, "params": params}
@@ -35,4 +35,10 @@ def check_agent(project, token, original):
         assert original in result["content"][0]["text"]
         proc.stdin.close()
         assert proc.wait(timeout=10) == 0
+    for data in [cli, result["structuredContent"]]:
+        assert data["records"][0]["text"] == original
+        assert data["records"][0].get("category") == "售后"
+        pending = next(v for v in data["versions"] if v["state"] == "pending")
+        assert pending.get("conflict") is True
+        assert data.get("chat_enabled") is False
     print("Release CLI and MCP verified")

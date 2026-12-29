@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/server","crates/cli"]
+members = ["crates/server","crates/cli","crates/http"]
 resolver = "3"
 [profile.dev]
 debug = 0

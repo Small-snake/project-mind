@@ -89,9 +89,9 @@ impl Embedder {
             n
         });
         let fingerprint = fingerprint(&url, &model);
-        let http = Client::builder()
+        let http = pmind_http::builder()
+            .expect("Check PMIND_CA_FILE")
             .connect_timeout(Duration::from_secs(3))
-            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
         Some(Arc::new(Self {

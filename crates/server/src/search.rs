@@ -22,7 +22,7 @@ pub struct Matches {
     pub records: Vec<Value>,
     pub versions: Vec<Value>,
     #[serde(skip)]
-    pub best_chunks: HashMap<String, i64>,
+    pub best_chunks: HashMap<String, (i64, f64)>,
     more: bool,
     search_mode: &'static str,
     semantic_status: &'static str,
@@ -125,7 +125,7 @@ async fn retrieve(
             let embedding = model.query(&query.q).await;
             s = scope(pool, h, pid).await?;
             if let Some(query_vector) = embedding {
-                let valid:bool=sqlx::query_scalar("SELECT COALESCE((SELECT vector_dims(chunks[1])=vector_dims($3::text::vector) FROM search_items WHERE project_id=$1 AND model=$2 ORDER BY retry_at LIMIT 1),false)")
+                let valid:bool=sqlx::query_scalar("SELECT COALESCE((SELECT vector_dims(chunks[1])=vector_dims($3::text::vector) FROM search_items WHERE project_id=$1 AND model=$2 AND cardinality(chunks)>0 ORDER BY retry_at LIMIT 1),false)")
                     .bind(pid).bind(&model.fingerprint).bind(&query_vector).fetch_one(&mut *s.tx).await?;
                 if valid {
                     let ids: Vec<(String, Uuid)> = sqlx::query_as(include_str!("rank.sql"))
@@ -233,14 +233,15 @@ async fn keyword(
     Ok((records, versions))
 }
 
-// Find the most relevant chunk of each long original, including the evidence
+// Rank short evidence too. Its distance decides which originals reach the model.
+// Find the most relevant chunk of each original, including the evidence
 // of matched rules. Reuse stored embeddings and the same query vector.
 async fn locate_chunks(
     s: &mut projects::Scope,
     (notes, versions): &Page,
     model: &str,
     vector: &str,
-) -> Result<HashMap<String, i64>, Error> {
+) -> Result<HashMap<String, (i64, f64)>, Error> {
     let ids: Vec<Uuid> = notes
         .iter()
         .chain(
@@ -249,18 +250,17 @@ async fn locate_chunks(
                 .filter_map(|v| v["evidence"].as_array())
                 .flatten(),
         )
-        .filter(|r| r["text"].as_str().is_some_and(|t| t.len() > 700))
         .filter_map(|r| r["id"].as_str()?.parse().ok())
         .collect();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT DISTINCT ON (item_id) item_id::text AS id, idx-1
+    let rows: Vec<(String, i64, f64)> = sqlx::query_as(
+        "SELECT DISTINCT ON (item_id) item_id::text AS id, idx-1, chunk <=> $4::text::vector AS distance
          FROM search_items s CROSS JOIN LATERAL unnest(s.chunks) WITH ORDINALITY AS c(chunk,idx)
          WHERE project_id=$1 AND kind='record' AND item_id=ANY($2) AND model=$3
            AND vector_dims(chunk)=vector_dims($4::text::vector)
-         ORDER BY item_id, (chunk <=> $4::text::vector), idx",
+         ORDER BY item_id, distance, idx",
     )
     .bind(s.pid)
     .bind(ids)
@@ -268,5 +268,8 @@ async fn locate_chunks(
     .bind(vector)
     .fetch_all(&mut *s.tx)
     .await?;
-    Ok(rows.into_iter().collect())
+    Ok(rows
+        .into_iter()
+        .map(|(id, idx, d)| (id, (idx, d)))
+        .collect())
 }

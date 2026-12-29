@@ -1,10 +1,15 @@
 """Deterministic provider for integration tests. Never run on the production network."""
 import json
+import ssl
+import time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class Provider(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith("/api/projects/00000000-0000-0000-0000-000000000001/search"):
+            return self.reply(b'{"records":[],"versions":[]}')
         if self.path == "/v1/models":
             if self.headers.get("Authorization") != "Bearer test-chat-only":
                 return self.send_error(401, "private upstream details")
@@ -65,6 +70,14 @@ class Provider(BaseHTTPRequestHandler):
             assert prompt["materials"] == [{"n":1,"rule":{"state":"note"},"text":"连接测试的结果为成功。"}]
         elif prompt["question"] in ("购买记录", "历史订单", "保留七天"):
             assert "PM 确认历史订单保留七天。" in first and len(first) < 18000
+        elif prompt["question"] == "并发退款规则":
+            Path("/tmp/asked").touch()
+            for _ in range(150):
+                if Path("/tmp/resume").exists():
+                    break
+                time.sleep(.1)
+        elif prompt["question"] in ("补签期限", "购买记录期限"):
+            assert len(prompt["materials"]) <= 8
         elif prompt["question"] == "独立确认":
             assert first == "独立确认的原话"
         else:
@@ -83,8 +96,14 @@ class Provider(BaseHTTPRequestHandler):
     def reply(self, response):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
         self.end_headers()
         self.wfile.write(response)
 
 
-HTTPServer(("0.0.0.0", 11434), Provider).serve_forever()
+server = HTTPServer(("0.0.0.0", 11434), Provider)
+if Path("/server.pem").exists():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain("/server.pem", "/server.key")
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()

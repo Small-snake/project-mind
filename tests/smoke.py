@@ -85,7 +85,7 @@ class ProjectMindSmoke(unittest.TestCase):
         append = api(shop + "/tokens", writer, {"name": "capture", "write": True})["token"]
 
         original = '  退款只支持“全额”，7天内可以申请。\r\n\t原话 "100%" 🧾  \n'
-        first = api(shop + "/records", append, {"text": original, "source": "会议"})
+        first = api(shop + "/records", append, {"text": original, "source": "会议", "category": "售后"})
         self.assertEqual(first["text"], original)
         self.assertEqual(first["author"], "writer")
         self.assertEqual(first["source"], "会议")
@@ -110,10 +110,6 @@ class ProjectMindSmoke(unittest.TestCase):
         self.assertEqual(api(hotel + search, admin)["records"], [foreign])
         self.assertEqual(api(shop + search, lookup)["records"], [first])
 
-        if os.environ.get("PMIND_TEST_AGENT") == "1":
-            from agent import check_agent
-            check_agent(shop.split("/")[-1], lookup, original)
-
         second = api(shop + "/records", writer, {"text": "期限改成15天，其他不变"})
         literal = api(shop + "/search?" + urlencode({"q": "%"}), reader)
         self.assertEqual(literal["records"], [first])
@@ -126,6 +122,10 @@ class ProjectMindSmoke(unittest.TestCase):
         self.assertTrue(pending["conflict"])
         self.assertEqual(pending["evidence"], [second])
         self.assertCountEqual(api(shop + search, reader)["versions"], [old, scope, pending])
+
+        if os.environ.get("PMIND_TEST_AGENT") == "1":
+            from agent import check_agent
+            check_agent(shop.split("/")[-1], lookup, original)
 
         queue = api(shop + "/search?state=pending", admin)
         self.assertEqual(queue["versions"], [pending])

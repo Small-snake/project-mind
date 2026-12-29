@@ -61,11 +61,11 @@ pmind search '退款'
 
 预留标准 MCP stdio 接口。没有绑定特定 AI 客户端，也不会更改客户端配置。仅在确认客户端能为每个工作目录单独启动进程后再使用，共享后台进程可能继续使用上一个项目的权限。
 
-在 MCP 客户端中设置命令 `pmind`、参数 `["mcp"]`、工作目录为已绑定的仓库根目录，并安全传入上述两个环境变量。每个工作目录独立启动一个进程。更改绑定后重启。标准输出仅传输 MCP 消息。
+在 MCP 客户端中设置命令 `pmind`、参数 `["mcp"]`、工作目录为已绑定的仓库根目录，按绑定方式设置环境变量。交互绑定请清除 `PMIND_SERVER` 和 `PMIND_TOKEN`，手动模式才需要安全传入两者。内网 HTTPS 可额外设置 [PMIND_CA_FILE](../../docs/operations.md)。每个工作目录独立启动一个进程。更改绑定后重启。标准输出仅传输 MCP 消息。
 
 | 工具 | 参数 | 结果 |
 | --- | --- | --- |
-| search | q、mode、offset 均可省略 | records、versions、search_mode、semantic_status、more |
+| search | q、mode、offset 均可省略 | records（含 category）、versions（含 conflict）、search_mode、semantic_status、more、chat_enabled |
 | source | id | 原文记录 |
 | history | title | versions 数组，含原文 |
 | add | text、可选 source | 新记录，仅 `pmind mcp --allow-add` 启用 |

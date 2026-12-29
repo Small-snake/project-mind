@@ -1,5 +1,6 @@
 """Run only on the disposable stack created here, never the developer's .env."""
 
+import json
 import os
 import secrets
 import shutil
@@ -41,6 +42,7 @@ class Stack(unittest.TestCase):
         )
         os.environ.pop("PMIND_DB", None)
         os.environ.pop("COMPOSE_ENV_FILES", None)
+        cls.prepare()
         cls.addClassCleanup(cls.compose, "down", "--volumes", "--timeout", "1")
         cls.compose("up", "-d", "--no-build", "--wait")
         os.environ["PMIND_URL"] = "http://" + cls.compose("port", "app", "8080")
@@ -69,6 +71,10 @@ class Stack(unittest.TestCase):
         )["token"]
 
     @classmethod
+    def prepare(cls):
+        pass
+
+    @classmethod
     def run_cmd(cls, *args):
         return subprocess.check_output(args, cwd=cls.work, text=True).strip()
 
@@ -93,6 +99,60 @@ class Stack(unittest.TestCase):
         )
 
 
+class PrivateCA(Stack):
+    @classmethod
+    def prepare(cls):
+        # Generated per stack. Only the test HTTPS provider gets the leaf private key.
+        def openssl(*args):
+            subprocess.run(["openssl", *args], cwd=cls.work, check=True, stderr=subprocess.PIPE)
+
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=ProjectMind Test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+                "-keyout", "ca.key", "-out", "ca.pem")
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=ollama",
+                "-keyout", "server.key", "-out", "server.csr")
+        (cls.work / "extensions").write_text("subjectAltName=DNS:ollama\nextendedKeyUsage=serverAuth\n")
+        openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+                "-CAcreateserial", "-days", "1", "-extfile", "extensions", "-out", "server.pem")
+        (cls.work / "ca.pem").chmod(0o644)
+        (cls.work / "tls.yaml").write_text("""services:
+  ollama:
+    volumes:
+      - ./server.key:/server.key:ro
+      - ./server.pem:/server.pem:ro
+  app:
+    environment:
+      PMIND_EMBED_URL: https://ollama:11434/api/embed
+""")
+        shutil.copy(ROOT / "compose.ca.yaml", cls.work)
+        os.environ["PMIND_CA_HOST_FILE"] = str(cls.work / "ca.pem")
+        os.environ["COMPOSE_FILE"] += ":tls.yaml:compose.ca.yaml"
+
+    def test_discovery_and_chat(self):
+        config = dict(base_url="https://ollama:11434/v1", key="test-chat-only")
+        self.assertIn("fixture-chat", api.request("/settings/chat/models", config)["models"])
+        self.assertTrue(api.request("/settings/chat/test", dict(config, model="fixture-chat"))["ok"])
+
+    def test_embeddings(self):
+        api.project = "/projects/" + api.request("/projects", {"name": "TLS"})["id"]
+        api.request(api.project + "/records", {"text": "历史订单保留"})
+        api.wait_indexed()
+        self.assertEqual(api.search("购买记录", "semantic")["search_mode"], "semantic")
+
+    def test_cli_requires_explicit_ca(self):
+        def search(*options):
+            return self.run_cmd(
+                "docker", "run", "--rm", "--network", os.environ["COMPOSE_PROJECT_NAME"] + "_default",
+                "--tmpfs", "/tmp:mode=1777", "-w", "/tmp", "-e", "PMIND_SERVER=https://ollama:11434",
+                "-e", "PMIND_TOKEN=fixture", "-v", f"{self.work}/ca.pem:/ca.pem:ro",
+                *options, os.environ["PMIND_IMAGE"], "sh", "-ec",
+                'pmind init --server "$PMIND_SERVER" --project 00000000-0000-0000-0000-000000000001; pmind search --json',
+            )
+        with self.assertRaises(subprocess.CalledProcessError):
+            search()
+        self.assertEqual(json.loads(search("-e", "PMIND_CA_FILE=/ca.pem"))["records"], [])
+
+
 class Regressions(Stack):
     def setUp(self):
         self.pid = api.request("/projects", {"name": self._testMethodName})["id"]
@@ -115,6 +175,73 @@ class Regressions(Stack):
 
     def decide(self, rule, action="approve", **fields):
         return self.post("versions/" + rule["id"] + "/decision", action=action, **fields)
+
+    def test_question_prioritizes_matching_evidence_before_limit(self):
+        records = [self.post("records", text=f"背景资料 {i}") for i in range(8)]
+        records += [self.post("records", text="补签期限为三天"), self.post("records", text="历史订单保留一年")]
+        self.post("versions", title="需求汇总", body="参见原文",
+                  record_ids=[r["id"] for r in records], publish=True)
+        api.wait_indexed()
+        for q, expected in [("补签期限", records[8]), ("购买记录期限", records[9])]:
+            with self.subTest(q=q):
+                self.assertEqual(self.post("ask", question=q)["evidence"], [expected])
+
+    def test_question_rechecks_standalone_record_after_inference(self):
+        record = self.post("records", text="并发退款规则为七天")
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            future = workers.submit(self.post, "ask", question="并发退款规则")
+            try:
+                self.compose("exec", "-T", "ollama", "sh", "-ec",
+                             "for i in $(seq 100); do test ! -f /tmp/asked || exit 0; sleep .1; done; exit 1")
+                self.decide(self.rule(record, "七天"), "reject")
+            finally:
+                self.compose("exec", "-T", "ollama", "touch", "/tmp/resume")
+            with self.assertRaises(HTTPError) as stale:
+                future.result()
+            with stale.exception:
+                self.assertEqual(stale.exception.code, 409)
+        with self.assertRaises(HTTPError) as empty:
+            self.post("ask", question="并发退款规则")
+        with empty.exception:
+            self.assertEqual(empty.exception.code, 422)
+
+    def test_logout_audits_project_token_once(self):
+        key = self.post("tokens", name="cli")
+        owner = api.token
+        try:
+            api.token = key["token"]
+            for _ in range(2):
+                api.request("/logout", {})
+        finally:
+            api.token = owner
+        self.assertEqual(api.request(api.project + "/tokens"), [])
+        log = api.request(api.project + "/audit")["entries"]
+        self.assertEqual([(e["actor"], e["event"]["revoked"]) for e in log if "revoked" in e["event"]],
+                         [("owner", key["id"])])
+        self.assertNotIn(key["token"], str(log))
+
+    def test_import_never_creates_blank_citations(self):
+        for text in ["x" * 65536 + "\n", " " * 35000 + "\n字" + "y" * 35000, "a" * 65532 + "末尾\n"]:
+            with self.subTest(length=len(text)):
+                ids = self.post("import", documents=[dict(source="notes.md", text=text)])["records"]
+                parts = [api.request(api.project + "/records/" + i)["text"] for i in ids]
+                self.assertEqual("".join(parts), text)
+                self.assertTrue(all(part.strip() and len(part.encode()) <= 65536 for part in parts))
+        # Excessive padding cannot always be preserved within nonblank 64 KiB records.
+        with self.assertRaises(HTTPError) as invalid:
+            self.post("import", documents=[dict(source="padding.md", text="a" + " " * 70000)])
+        with invalid.exception:
+            self.assertEqual(invalid.exception.code, 400)
+
+    def test_empty_legacy_vector_is_not_dimension_sample(self):
+        empty = self.post("records", text="旧记录")
+        self.post("records", text="历史订单保留")
+        api.wait_indexed()
+        self.sql("pmind", f"""UPDATE search_items SET chunks='{{}}',retry_at='-infinity'
+                              WHERE item_id='{empty["id"]}'""")
+        self.sql("pmind", f"""UPDATE search_items SET retry_at=now() WHERE project_id='{self.pid}'
+                              AND item_id<>'{empty["id"]}'""")
+        self.assertEqual(api.search("购买记录", "semantic")["search_mode"], "semantic")
 
     def test_approval_checks_reviewed_version(self):
         r = self.post("records", text="评审")
@@ -496,6 +623,16 @@ class DatabaseSwitch(Stack):
         self.assertEqual(
             self.sql("runtime_check", "SELECT count(*) FROM projects WHERE name='after-restore'"), "1"
         )
+
+        for script in ["upgrade-search", "upgrade-team", "upgrade-performance"]:
+            with self.subTest(script=script), self.assertRaises(subprocess.CalledProcessError):
+                self.run_cmd("sh", f"scripts/{script}.sh")
+        (self.work / ".env").write_text("PMIND_DB=restored_pmind\n")
+        for script in ["upgrade-team", "upgrade-performance"]:
+            self.run_cmd("sh", f"scripts/{script}.sh")
+        self.compose("up", "-d", "--no-build", "--force-recreate", "--wait", "--timeout", "1", "app")
+        db = self.compose("exec", "-T", "app", "printenv", "PMIND_DB")
+        self.assertEqual(self.sql(db, "SELECT count(*) FROM projects WHERE name='after-restore'"), "1")
 
 
 if __name__ == "__main__":

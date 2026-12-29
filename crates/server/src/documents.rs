@@ -63,9 +63,21 @@ pub async fn import(
             }
             if end < text.len() {
                 // Keep paragraph boundaries when practical, without dropping whitespace.
-                if let Some(i) = text[..end].rfind('\n').filter(|i| *i >= 32768) {
+                if let Some(i) = text[..end].rfind('\n').filter(|i| *i >= 32768)
+                    && !text[..i].trim().is_empty()
+                {
                     end = i + 1
                 }
+                // A trailing newline can spill into a record of its own. Move
+                // the last non-whitespace character with it, preserving bytes.
+                if text[end..].trim().is_empty()
+                    && let Some((i, _)) = text[..end].trim_end().char_indices().next_back()
+                {
+                    end = i;
+                }
+            }
+            if text[..end].trim().is_empty() {
+                return Err(bad("文档连续空白过长，无法保留原文并分段，请检查后重试"));
             }
             let (chunk, rest) = text.split_at(end);
             let source = if doc.text.len() > 65536 {

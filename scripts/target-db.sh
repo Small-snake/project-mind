@@ -11,8 +11,11 @@ if [ -n "$running" ]; then
         if [ -n "${PMIND_DB:-}" ]; then printf "%s" "$PMIND_DB"
         elif [ -n "${DATABASE_URL:-}" ]; then printf "%s" "${DATABASE_URL##*/}"
         else exit 1; fi')
+    # A backup can follow the live app. Upgrades must also match the next
+    # Compose start, including compose.yaml's default when an override expired.
+    if [ "$1" = upgrade ]; then configured=${configured:-pmind}; fi
     if [ -n "$configured" ] && [ "$configured" != "$db" ]; then
-        echo "PMIND_DB differs from the running app. Verify the database before continuing." >&2
+        echo "PMIND_DB differs from the running app. Verify the database and persist PMIND_DB in .env before continuing." >&2
         exit 1
     fi
 elif [ -n "$configured" ]; then

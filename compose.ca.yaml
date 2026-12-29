@@ -1,0 +1,12 @@
+# Append this override to COMPOSE_FILE for models using an internal CA.
+services:
+  app:
+    environment:
+      PMIND_CA_FILE: /run/pmind-ca.pem
+    volumes:
+      - type: bind
+        source: ${PMIND_CA_HOST_FILE:?Set PMIND_CA_HOST_FILE to the absolute path of the CA PEM}
+        target: /run/pmind-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

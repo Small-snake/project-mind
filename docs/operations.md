@@ -16,7 +16,22 @@ Stop writes before cutover. Set `PMIND_DB=restored_pmind` in the local .env file
 
 切换前暂停写入。在 .env 增加 `PMIND_DB=restored_pmind` 后执行上述重建应用命令，验证登录、历史和证据并重新签发令牌。恢复写入前可改回原库 pmind 并重建应用。初始化 SQL 仅在空卷上运行。
 
-备份和检索升级脚本通过 `docker compose config --environment` 解析配置，并核对正在运行的应用所用数据库。如果显式设置的 `PMIND_DB` 与应用不一致，脚本会停止。请检查当前终端和 `.env` 的配置，确认切换完成后再重试。应用未运行时请明确设置 `PMIND_DB`。只有检索升级脚本在仅存在默认业务库 `pmind` 时能自动选择该库。
+运行中的应用与显式配置的 `PMIND_DB` 不一致时，备份和升级都会停止。未配置库名时，备份跟随运行库，升级还会核对重建时使用的默认库 `pmind`。如果曾临时指定恢复库，请先用 `docker compose exec app printenv PMIND_DB` 核对当前库，写入 `.env` 并清除终端中临时的同名变量，再执行升级。应用未运行时请明确设置 `PMIND_DB`。
+
+## 公司私有 CA / Private CA
+
+如果公司模型的 HTTPS 证书由内部 CA 签发，请向运维获取 PEM 格式的 CA 公共证书。只挂载根证书或 CA 证书包，勿挂载私钥。证书文件须可由容器用户 65532 读取。修改部署目录的 `.env`，已有 `COMPOSE_FILE` 时在原列表末尾追加 `:compose.ca.yaml`，保留本地检索等已有配置。以下示例适用于 Linux 和 macOS。
+
+```dotenv
+PMIND_CA_HOST_FILE=/etc/company/root-ca.pem
+COMPOSE_FILE=compose.yaml:compose.ca.yaml
+```
+
+使用新版本镜像运行 `docker compose up -d --force-recreate app`，然后在模型设置中获取模型并测试连接。此配置覆盖模型发现、聊天及向量请求。轮换证书后重新创建应用。若需要同时启用内置 Ollama，请先运行 `sh scripts/local-search.sh`，再将文件列表设为 `compose.yaml:compose.local.yaml:compose.ca.yaml` 并重建应用。
+
+若知识库网站也使用内部 CA，请在运行 CLI 或 MCP 的电脑上设置 `export PMIND_CA_FILE=/etc/company/root-ca.pem`。使用管理员提供的绝对路径，把证书放在业务仓库以外。命令行和服务端都保留公共根证书和主机名校验。浏览器的信任设置由公司单独管理。
+
+For private HTTPS model endpoints, append `compose.ca.yaml` to your Compose files and set `PMIND_CA_HOST_FILE` to the host path of the public CA bundle. Recreate the app. For a private HTTPS ProjectMind site, set `PMIND_CA_FILE` to a trusted absolute PEM path on each CLI or MCP host. Public roots and hostname checks remain enabled.
 
 ## 持久化配置
 

@@ -24,14 +24,17 @@ impl Scope {
         }
     }
     pub async fn audit(&mut self, event: Value) -> Result<(), Error> {
-        sqlx::query("INSERT INTO audit(project_id,actor,event) VALUES($1,$2,$3)")
-            .bind(self.pid)
-            .bind(&self.user.name)
-            .bind(event)
-            .execute(&mut *self.tx)
-            .await?;
-        Ok(())
+        audit(&mut self.tx, self.pid, &self.user.name, event).await
     }
+}
+pub(crate) async fn audit(tx: &mut Tx, pid: Uuid, actor: &str, event: Value) -> Result<(), Error> {
+    sqlx::query("INSERT INTO audit(project_id,actor,event) VALUES($1,$2,$3)")
+        .bind(pid)
+        .bind(actor)
+        .bind(event)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 pub(crate) async fn set_scope(tx: &mut Tx, pid: Uuid) -> Result<(), Error> {
     sqlx::query("SELECT set_config('pmind.project',$1,true)")

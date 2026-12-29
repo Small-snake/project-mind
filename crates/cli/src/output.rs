@@ -11,6 +11,7 @@ pub struct Record {
     author: String,
     created_at: String,
     source: String,
+    category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     excerpt_start: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -25,6 +26,8 @@ pub struct Version {
     title: String,
     body: String,
     state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conflict: Option<bool>,
     author: String,
     created_at: String,
     evidence: Vec<Record>,
@@ -40,6 +43,8 @@ pub struct Matches {
     semantic_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     more: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat_enabled: Option<bool>,
     #[serde(skip)]
     fallback: bool,
     #[serde(skip)]
@@ -133,6 +138,9 @@ impl Reply {
 
 impl Display for Record {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if let Some(category) = &self.category {
+            writeln!(f, "分类 · {category}")?;
+        }
         if let (Some(start), Some(end)) = (self.excerpt_start, self.excerpt_end)
             && start < end
             && end <= self.text.chars().count()
@@ -169,6 +177,9 @@ impl Display for Reply {
             return writeln!(f, "没有找到相关记录。");
         }
         for v in versions {
+            if v.conflict == Some(true) {
+                writeln!(f, "同标题规则内容有差异，请核对")?;
+            }
             writeln!(
                 f,
                 "[{}] {} · {} · {}\n{}",
