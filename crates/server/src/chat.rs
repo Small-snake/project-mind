@@ -2,7 +2,11 @@
 use super::*;
 use axum::Extension;
 use reqwest::{Client, Url};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use chat_settings::{Provider, Settings};
 pub struct Chat {
@@ -32,7 +36,7 @@ const EMPTY: Error = Error(
     "没有足够的原文依据，请缩短问题或换用关键词搜索。",
 );
 
-fn endpoint(base: &str) -> Option<Url> {
+fn endpoint(base: &str, path: &str) -> Option<Url> {
     let mut url = Url::parse(base).ok()?;
     let local = matches!(
         url.host_str(),
@@ -47,35 +51,96 @@ fn endpoint(base: &str) -> Option<Url> {
     {
         return None;
     }
-    url.set_path(&format!(
-        "{}/chat/completions",
-        url.path().trim_end_matches('/')
-    ));
+    url.set_path(&format!("{}/{path}", url.path().trim_end_matches('/')));
     Some(url)
+}
+
+fn model_api(base: &str, path: &str, key: &str, timeout: u64) -> Result<(Url, Client), Error> {
+    if key.len() > 4096 || key.chars().any(char::is_control) {
+        return Err(bad("请检查模型密钥"));
+    }
+    let url = endpoint(base, path).ok_or(bad(
+        "请使用 HTTPS API 地址或本机模型地址，地址中不能包含凭据或查询参数",
+    ))?;
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(timeout))
+        .build()
+        .map_err(|_| INTERNAL)?;
+    Ok((url, client))
+}
+
+async fn read_body(mut res: reqwest::Response, max: usize, error: Error) -> Result<Value, Error> {
+    let mut bytes = Vec::new();
+    loop {
+        match res.chunk().await {
+            Ok(Some(chunk)) if bytes.len() + chunk.len() <= max => bytes.extend_from_slice(&chunk),
+            Ok(None) => return serde_json::from_slice(&bytes).map_err(|_| error),
+            _ => return Err(error),
+        }
+    }
+}
+
+pub async fn list_models(base: &str, key: &str) -> Result<BTreeSet<String>, Error> {
+    const FAILED: Error = Error(
+        StatusCode::BAD_GATEWAY,
+        "无法获取模型，请检查服务地址和网络连接",
+    );
+    const INVALID: Error = Error(
+        StatusCode::BAD_GATEWAY,
+        "请检查接口地址是否提供兼容的 /models 列表",
+    );
+    let (url, client) = model_api(base, "models", key, 12)?;
+    let mut req = client.get(url);
+    if !key.is_empty() {
+        req = req.bearer_auth(key);
+    }
+    let response = req.send().await.map_err(|_| FAILED)?;
+    match response.status() {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            return Err(Error(
+                StatusCode::BAD_GATEWAY,
+                "模型服务拒绝访问，请检查 API Key 和模型列表权限",
+            ));
+        }
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => return Err(INVALID),
+        status if !status.is_success() => return Err(FAILED),
+        _ => {}
+    }
+    let body = read_body(response, 2 * 1024 * 1024, INVALID).await?;
+    let rows = body["data"].as_array().ok_or(INVALID)?;
+    let ids: BTreeSet<_> = rows
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .filter(|id| {
+            label(id).is_ok()
+                && id.trim() == *id
+                && *id != key
+                && (key.len() < 8 || !id.contains(key))
+        })
+        .map(str::to_owned)
+        .collect();
+    if ids.is_empty() {
+        return Err(Error(
+            StatusCode::BAD_GATEWAY,
+            "没有可选模型，请检查服务端的模型和账号权限",
+        ));
+    }
+    Ok(ids)
 }
 
 impl Chat {
     pub fn build(s: &Settings) -> Result<Option<Arc<Self>>, Error> {
         let key = s.key.clone().unwrap_or_default();
-        if key.len() > 4096 || key.chars().any(char::is_control) {
-            return Err(bad("请检查模型密钥"));
-        }
         if s.projects.is_empty() && s.base_url.is_empty() && s.model.is_empty() && key.is_empty() {
             return Ok(None);
         }
         let model = label(&s.model)?.to_owned();
-        let endpoint = endpoint(&s.base_url).ok_or(bad(
-            "请使用 HTTPS API 地址或本机模型地址，地址中不能包含凭据或查询参数",
-        ))?;
+        let (endpoint, client) = model_api(&s.base_url, "chat/completions", &key, 45)?;
         if s.projects.is_empty() {
             return Ok(None);
         }
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(45))
-            .build()
-            .map_err(|_| INTERNAL)?;
         Ok(Some(Arc::new(Self {
             endpoint,
             model,
@@ -96,20 +161,13 @@ impl Chat {
         if !self.key.is_empty() {
             req = req.bearer_auth(&self.key)
         }
-        let mut res = req
+        let res = req
             .send()
             .await
             .map_err(|_| UNAVAILABLE)?
             .error_for_status()
             .map_err(|_| UNAVAILABLE)?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = res.chunk().await.map_err(|_| UNAVAILABLE)? {
-            if bytes.len() + chunk.len() > 128 * 1024 {
-                return Err(UNAVAILABLE);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let reply: Value = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
+        let reply = read_body(res, 128 * 1024, UNAVAILABLE).await?;
         let content = reply["choices"][0]["message"]["content"]
             .as_str()
             .ok_or(UNAVAILABLE)?
@@ -253,7 +311,9 @@ mod tests {
     #[test]
     fn endpoint_requires_safe_base() {
         assert_eq!(
-            endpoint("https://internal.test/v1/").unwrap().as_str(),
+            endpoint("https://internal.test/v1/", "chat/completions")
+                .unwrap()
+                .as_str(),
             "https://internal.test/v1/chat/completions"
         );
         for url in [
@@ -262,7 +322,7 @@ mod tests {
             "https://host/?token=a",
             "file:///a",
         ] {
-            assert!(endpoint(url).is_none())
+            assert!(endpoint(url, "chat/completions").is_none())
         }
     }
 }

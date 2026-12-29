@@ -63,8 +63,8 @@ pub async fn issue(
     Ok(json!({"id":id,"token":token}))
 }
 async fn password(plain: String, stored: Option<String>) -> Result<String, Error> {
-    if !(12..=512).contains(&plain.len()) || plain.chars().count() < 12 {
-        return Err(bad("密码至少需要 12 个字符，最多 512 字节"));
+    if plain.len() > 512 || plain.chars().count() < 8 {
+        return Err(bad("密码至少需要 8 个字符，最多 512 字节"));
     }
     let permit = HASH_SLOTS
         .clone()

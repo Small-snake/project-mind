@@ -102,7 +102,31 @@ if __name__ == "__main__":
             payload = dict(base_url=os.environ["PMIND_CHAT_BASE_URL"],
                            model=os.environ["PMIND_CHAT_MODEL"], projects=[pid])
             assert not request(settings)["has_key"]
+            models = settings + "/models"
+            endpoint = payload["base_url"]
+            expected = {"models": ["fixture-chat", "z-chat"]}
+
+            def reject_list(data, status):
+                try:
+                    request(models, data)
+                except HTTPError as err:
+                    with err:
+                        assert err.code == status, err.code
+                        assert b"private" not in err.read()
+                else:
+                    raise AssertionError("unexpected model discovery success")
+
+            assert request(models, dict(base_url=endpoint + "/", key=os.environ["PMIND_CHAT_KEY"])) == expected
+            assert not request(settings)["has_key"] and not search("")["chat_enabled"]
+            reject_list(dict(base_url=endpoint, key="wrong"), 502)
+            reject_list(dict(base_url=endpoint + "?key=secret"), 400)
+            reject_list(dict(base_url="http://ollama:11434/redirect"), 502)
+            reject_list(dict(base_url="http://ollama:11434/empty"), 502)
             request(settings, dict(payload, key=os.environ["PMIND_CHAT_KEY"]))
+            assert request(models, dict(base_url=endpoint)) == expected
+            reject_list(dict(base_url="http://ollama:11434/local"), 400)
+            assert request(models, dict(base_url="http://ollama:11434/local", key="")) == {"models": ["local-chat"]}
+            print("PASS model discovery, saved key scope, no side effects and upstream errors")
             assert request(settings) == dict(payload, has_key=True, managed=False)
             for invalid in [dict(base_url="https://other.test/v1"),
                             dict(base_url="http://other.test/v1", key=""),
@@ -134,6 +158,7 @@ if __name__ == "__main__":
             subprocess.run(["docker", "compose", "up", "-d", "--no-build", "--timeout", "1", "app"], check=True)
             refresh_address()
             assert request(settings) == dict(payload, has_key=True, managed=True)
+            reject_list(dict(base_url=endpoint), 403)
             try:
                 request(settings, payload)
             except HTTPError as error:

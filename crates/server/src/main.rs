@@ -83,6 +83,7 @@ fn routes(pool: PgPool, model: embedding::Provider) -> Router {
             "/settings/chat",
             get(chat_settings::get).post(chat_settings::save),
         )
+        .route("/settings/chat/models", post(chat_settings::models))
         .route("/status", get(auth::status))
         .route("/setup", post(auth::setup))
         .route("/login", post(auth::login))

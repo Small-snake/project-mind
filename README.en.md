@@ -18,7 +18,7 @@ docker compose up -d
 
 Compose creates credentials, starts PostgreSQL and builds the application. The first build requires internet access. Keyword search is available immediately without any model or API key.
 
-1. Open [localhost:8080](http://127.0.0.1:8080) on the host. Run `docker compose exec app setup-code` and use its output to create the first administrator.
+1. Open [localhost:8080](http://127.0.0.1:8080) on the host. Run `docker compose exec app setup-code` and use its output to create the first administrator. Passwords require at least 8 characters.
 2. Choose **新建项目** (New project) for each project and **创建用户** (Create user) for each teammate. The web UI is currently in Chinese.
 3. In each project, choose **项目成员 → 添加成员** (Project members → Add member). Enter an existing username and choose a role. New team accounts have no project access until assigned.
 
@@ -53,7 +53,7 @@ Keyword, semantic and hybrid search follow the same permissions. Rules link back
 
 Install the CLI using `cargo install --locked --path crates/cli` in this checkout. In your business repository, run `pmind init` and select a project by name. Run `pmind search 'refund'` to find original records. Credentials are kept in the OS credential store. Access is read-only by default. See the [CLI and generic MCP guide](crates/cli/README.md).
 
-For local semantic search run `sh scripts/local-search.sh` to download the embedding model (about 639 MB). Administrators can separately enable [OpenAI-compatible Q&A](docs/chat.md) in **全部项目 → 模型设置** by selecting specific projects. Questions and matching source text go to the chosen endpoint.
+For local semantic search run `sh scripts/local-search.sh` to download the embedding model (about 639 MB). Administrators can separately enable [OpenAI-compatible Q&A](docs/chat.md) in **全部项目 → 模型设置** by entering the endpoint and optional API key, clicking **获取模型** (Fetch models), choosing a chat model and selecting specific projects. Questions and matching source text go to the chosen endpoint.
 
 Use `docker compose up -d` for restarts. Preserve the original `.env` if present and the database, bootstrap and settings volumes. Back up before upgrading. Running `docker compose down -v` deletes the volumes.
 

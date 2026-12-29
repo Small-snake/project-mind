@@ -4,6 +4,23 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class Provider(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/v1/models":
+            if self.headers.get("Authorization") != "Bearer test-chat-only":
+                return self.send_error(401, "private upstream details")
+            rows = [{"id": "z-chat"}, {"id": "fixture-chat"}, {"id": "z-chat"},
+                    {"id": "test-chat-only"}, {"id": ""}, {"id": "bad\nmodel"}, {"id": 12}]
+            return self.reply(json.dumps({"data": rows, "extra": "private"}).encode())
+        if self.path == "/local/models" and "Authorization" not in self.headers:
+            return self.reply(b'{"data":[{"id":"local-chat"}]}')
+        if self.path == "/redirect/models":
+            self.send_response(302)
+            self.send_header("Location", "/local/models")
+            return self.end_headers()
+        if self.path == "/empty/models":
+            return self.reply(b'{"data":[]}')
+        self.send_error(404)
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/v1/chat/completions":

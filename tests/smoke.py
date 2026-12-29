@@ -37,10 +37,16 @@ class ProjectMindSmoke(unittest.TestCase):
     def test_project_lifecycle(self):
         api = self.api
         self.assertIs(api("/status")["initialized"], False, "Use a fresh instance")
-        owner = {"username": "owner", "password": secrets.token_urlsafe(20)}
+        owner = {"username": "owner", "password": secrets.token_hex(4)}
         setup = dict(owner, secret=os.environ["PMIND_SETUP_SECRET"])
         api("/setup", data=dict(setup, secret=secrets.token_urlsafe(24)), denied=True)
+        api("/setup", data=dict(setup, password="一二三四五六七"), denied=True)
         admin = api("/setup", data=setup)["token"]
+        self.assertTrue(api("/login", data=owner)["token"])
+        api("/users", admin, {"username": "short", "password": "1234567"}, denied=True)
+        eight = {"username": "eight", "password": "一二三四五六七八"}
+        api("/users", admin, eight)
+        self.assertTrue(api("/login", data=eight)["token"])
         self.assertIs(api("/status")["initialized"], True)
         api("/setup", data=dict(setup, username="another"), denied=True)
         self.assertTrue(api("/me", admin)["admin"])
@@ -72,6 +78,7 @@ class ProjectMindSmoke(unittest.TestCase):
         lookup = key["token"]
         for unauthorized in [writer, reader, lookup]:
             api("/settings/chat", unauthorized, denied=True)
+            api("/settings/chat/models", unauthorized, {"base_url": "http://ollama:11434/v1"}, denied=True)
             api("/settings/chat", unauthorized, {"base_url": "", "model": "", "projects": []}, denied=True)
         api(hotel + "/search", lookup, denied=True)
         api(shop + "/records", lookup, {"text": "forbidden"}, denied=True)

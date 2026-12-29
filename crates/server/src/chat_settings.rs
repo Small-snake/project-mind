@@ -27,6 +27,50 @@ struct Config {
     file: Option<PathBuf>,
 }
 
+impl Config {
+    fn editable_file(&self) -> Result<&PathBuf, Error> {
+        self.file
+            .as_ref()
+            .ok_or(Error(StatusCode::FORBIDDEN, "模型由部署配置管理"))
+    }
+
+    fn resolve_key(&self, base: &str, key: Option<String>) -> Result<Option<String>, Error> {
+        if key.is_some() {
+            return Ok(key);
+        }
+        if base != self.settings.base_url
+            && self.settings.key.as_ref().is_some_and(|k| !k.is_empty())
+        {
+            return Err(bad("更换地址时请重新填写或明确清除密钥"));
+        }
+        Ok(self.settings.key.clone())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Discovery {
+    base_url: String,
+    key: Option<String>,
+}
+
+pub async fn models(
+    State(pool): State<PgPool>,
+    Extension(provider): Extension<Provider>,
+    h: HeaderMap,
+    Json(input): Json<Discovery>,
+) -> Api {
+    admin(&pool, &h).await?.rollback().await?;
+    let base = input.base_url.trim();
+    let key = {
+        let config = provider.0.read().map_err(|_| INTERNAL)?;
+        config.editable_file()?;
+        config.resolve_key(base, input.key)?.unwrap_or_default()
+    };
+    let models = chat::list_models(base, &key).await?;
+    Ok(Json(json!({"models": models})))
+}
+
 #[derive(Clone)]
 pub struct Provider(Arc<RwLock<Config>>);
 
@@ -127,18 +171,8 @@ pub async fn save(
     s.model = s.model.trim().to_owned();
     tokio::task::spawn_blocking(move || {
         let mut config = provider.0.write().map_err(|_| INTERNAL)?;
-        let file = config
-            .file
-            .as_ref()
-            .ok_or(Error(StatusCode::FORBIDDEN, "模型由部署配置管理"))?;
-        if s.key.is_none() {
-            if s.base_url != config.settings.base_url
-                && config.settings.key.as_ref().is_some_and(|k| !k.is_empty())
-            {
-                return Err(bad("更换地址时请重新填写或明确清除密钥"));
-            }
-            s.key = config.settings.key.clone();
-        }
+        let file = config.editable_file()?;
+        s.key = config.resolve_key(&s.base_url, s.key)?;
         let chat = Chat::build(&s)?;
         let mut tmp =
             NamedTempFile::new_in(file.parent().ok_or(INTERNAL)?).map_err(|_| INTERNAL)?;

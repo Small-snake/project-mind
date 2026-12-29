@@ -1,5 +1,5 @@
 # ProjectMind v1 contract
-JSON, UTF-8. Prefix /api. Errors non-2xx {"error":"..."}. IDs opaque UUID strings. timestamps ISO 8601. GET lists return direct arrays. Mutations return objects. Bearer token via Authorization. Sessions store in sessionStorage. Password min 12.
+JSON, UTF-8. Prefix /api. Errors non-2xx {"error":"..."}. IDs opaque UUID strings. timestamps ISO 8601. GET lists return direct arrays. Mutations return objects. Bearer token via Authorization. Sessions store in sessionStorage. Passwords require at least 8 Unicode characters and at most 512 UTF-8 bytes.
 - GET /status -> {initialized:bool}
 - POST /setup {secret,username,password} (one time setup secret) or POST /login {username,password} -> {token:string}
 - POST /logout {} -> {}
@@ -7,6 +7,7 @@ JSON, UTF-8. Prefix /api. Errors non-2xx {"error":"..."}. IDs opaque UUID string
 - POST /users {username,password} admin provisions a user -> {}
 - POST /projects {name} admin -> {id,name,role}
 - GET /settings/chat (admin session only) -> {base_url,model,projects:UUID[],has_key:bool,managed:bool}. A managed deployment is read-only.
+- POST /settings/chat/models (admin session only, editable deployments) {base_url,key?:string} -> {models:string[]}. Fetches GET {base_url}/models without saving changes. Omit the key to reuse the stored key for the same address. Pass an empty string for anonymous discovery. Upstream failures return 502.
 - POST /settings/chat (admin session only) {base_url,model,projects:UUID[],key?:string} -> {saved:true}. Omit key to retain it, send an empty string to clear. Changing the endpoint requires replacing or clearing an existing key. Empty projects disables Q&A.
 
 Below prefix /api/projects/{pid}. Session or single-project bearer token. Agent tokens allow search, project-enabled Q&A, records GET, versions GET and optional records POST.

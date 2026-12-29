@@ -34,6 +34,8 @@ function server(
       return new Response('{}', { status: 401 })
     if (url.pathname === '/api/me')
       return respond({ username: 'alice', admin: true, projects })
+    if (url.pathname === '/api/settings/chat/models')
+      return respond({ models: ['alpha', 'beta'] })
     if (url.pathname === '/api/settings/chat')
       return respond({
         base_url: 'https://ai.company.test/v1',
@@ -104,7 +106,8 @@ test('首次设置后进入项目选择页，凭据只保留在本标签页', as
   render(<App />)
   await user.type(await screen.findByLabelText('初始化密钥'), 'key')
   await user.type(screen.getByLabelText('用户名'), 'alice')
-  await user.type(screen.getByLabelText('密码'), 'a strong password')
+  expect((screen.getByLabelText('密码') as HTMLInputElement).minLength).toBe(8)
+  await user.type(screen.getByLabelText('密码'), '12345678')
   await user.click(screen.getByRole('button', { name: '创建管理员' }))
   await screen.findByText('商城')
   expect(sessionStorage.getItem('session')).toBe('session')
@@ -271,4 +274,64 @@ test('管理员通过项目名称变更问答范围，保留已设置密钥', as
     model: 'team',
     projects: ['b'],
   })
+})
+
+test('从接口查询并选择模型，换地址后不沿用旧选择', async () => {
+  const requests = server()
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: '模型设置' }))
+  await user.click(await screen.findByRole('button', { name: '获取模型' }))
+  await screen.findByRole('option', { name: 'beta' })
+  const query = requests.mock.calls.find(([url]) => url.endsWith('/models'))
+  expect(JSON.parse(String(query?.[1]?.body))).toEqual({
+    base_url: 'https://ai.company.test/v1',
+  })
+  const select = screen.getByRole('combobox', {
+    name: '问答模型',
+  }) as HTMLSelectElement
+  await user.selectOptions(select, 'beta')
+  const base = screen.getByLabelText('OpenAI 兼容接口地址')
+  await user.clear(base)
+  await user.type(base, 'https://new.example/v1')
+  expect(select.value).toBe('')
+  expect(screen.queryByRole('option', { name: 'beta' })).toBeNull()
+  await user.type(screen.getByLabelText('API Key（可选）'), 'newkey')
+  await user.click(screen.getByRole('button', { name: '获取模型' }))
+  await screen.findByRole('option', { name: 'alpha' })
+  await user.selectOptions(select, 'alpha')
+  await user.click(screen.getByRole('button', { name: '保存设置' }))
+  await screen.findByText(/设置已保存/)
+  const saved = requests.mock.calls.find(
+    ([url, opts]) => url === '/api/settings/chat' && opts?.method === 'POST',
+  )
+  expect(JSON.parse(String(saved?.[1]?.body))).toEqual({
+    base_url: 'https://new.example/v1',
+    model: 'alpha',
+    key: 'newkey',
+    projects: ['a'],
+  })
+})
+
+test('获取列表失败时保留原有模型和会话，可以重试', async () => {
+  const requests = server()
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: '模型设置' }))
+  const get = await screen.findByRole('button', { name: '获取模型' })
+  requests.mockResolvedValueOnce(
+    new Response(JSON.stringify({ error: '模型服务拒绝访问' }), {
+      status: 502,
+    }),
+  )
+  await user.click(get)
+  await screen.findByText('模型服务拒绝访问')
+  expect(
+    (screen.getByRole('combobox', { name: '问答模型' }) as HTMLSelectElement)
+      .value,
+  ).toBe('team')
+  expect(sessionStorage.getItem('session')).toBe('session')
+  await user.click(get)
+  await screen.findByRole('option', { name: 'beta' })
+  expect(screen.queryByText('模型服务拒绝访问')).toBeNull()
 })

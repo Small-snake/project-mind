@@ -63,9 +63,9 @@ function Credentials({
           type="password"
           name="password"
           autoComplete={create || setup ? 'new-password' : 'current-password'}
-          minLength={12}
+          minLength={8}
           required
-          placeholder="至少 12 个字符"
+          placeholder="至少 8 个字符"
         />
       </label>
     </>

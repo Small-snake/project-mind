@@ -580,6 +580,13 @@ dialog {
   box-shadow: 0 20px 60px #112e2633;
   overflow-wrap: anywhere;
 }
+.bar.model-heading {
+  margin-bottom: 0;
+}
+#chat-model {
+  width: 100%;
+  margin: 8px 0 4px;
+}
 dialog::backdrop {
   background: #0a282473;
   backdrop-filter: blur(3px);
@@ -604,7 +611,7 @@ fieldset {
 fieldset .row {
   margin-top: 14px;
 }
-fieldset input {
+fieldset input:not([type='checkbox']) {
   flex: 1;
 }
 .choices {
