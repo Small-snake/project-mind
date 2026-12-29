@@ -40,3 +40,5 @@ SQL
 
 check_provider /v1/embeddings
 check_provider /api/embed
+
+python3 tests/regressions.py

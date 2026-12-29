@@ -26,7 +26,7 @@ class Provider(BaseHTTPRequestHandler):
         if self.path == "/v1/chat/completions":
             return self.chat(body)
         inputs = body["input"]
-        if inputs == ["simulate failure"]:
+        if inputs in (["simulate failure"], ["独立确认"], ["保留七天"]):
             self.send_error(503)
             return
         native = self.path == "/api/embed"
@@ -56,7 +56,13 @@ class Provider(BaseHTTPRequestHandler):
         assert [m["role"] for m in body["messages"]] == ["system", "user"]
         prompt = json.loads(body["messages"][1]["content"])
         assert "绝密" not in str(prompt["materials"])
-        assert prompt["materials"][0]["text"] == "  PM 确认用户注销账号后，历史订单仍然保留。\n"
+        first = prompt["materials"][0]["text"]
+        if prompt["question"] in ("购买记录", "历史订单", "保留七天"):
+            assert "PM 确认历史订单保留七天。" in first and len(first) < 18000
+        elif prompt["question"] == "独立确认":
+            assert first == "独立确认的原话"
+        else:
+            assert first == "  PM 确认用户注销账号后，历史订单仍然保留。\n"
         answer = {"answer": "注销后保留订单。", "sources": [1]}
         if "错误编号" in prompt["question"]:
             answer["sources"] = [404]

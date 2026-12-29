@@ -18,7 +18,7 @@ pmind search '退款'
 - **凭据**。macOS 使用钥匙串，Windows 使用系统凭据管理器，Linux 需要已解锁的 Secret Service 和 `secret-tool`（通常由 `libsecret-tools` 提供）。登录会话和项目令牌存放在系统凭据管理器，客户端不保存登录密码。
 - **本机绑定**。目录、项目、账户及凭据标识保存在 `~/.config/projectmind/device.json`。设置了绝对路径 `XDG_CONFIG_HOME` 时使用该配置目录。交互绑定不会在业务仓库创建文件。
 - **退出**。`pmind login` 可以单独登录同一账号。切换账号或服务器前执行 `pmind logout`，清理这台设备的所有交互绑定并请求撤销凭据。离线时请在网页的「访问令牌」中核对并撤销旧令牌。
-- **已有脚本**。设置了 `PMIND_SERVER` 或 `PMIND_TOKEN` 时命令会使用下方手动模式。使用交互绑定前请清除这两个环境变量。
+- **已有脚本**。手动模式需同时设置 `PMIND_SERVER` 和 `PMIND_TOKEN`。在已有本机绑定的仓库中设置其中任一变量，CLI 和 MCP 都会停止访问。要沿用本机绑定，先执行 `unset PMIND_SERVER PMIND_TOKEN`。要使用脚本，请在没有本机绑定的目录中配置手动模式。用 `pmind status` 核对模式、服务地址和项目 UUID。
 
 ## 查询和记录
 
@@ -36,7 +36,7 @@ pmind ask '历史订单' --json  # 需要管理员开启问答
 
 JSON 与 MCP 的 `search_mode` 表示实际检索方式。`semantic_status` 为 `disabled`（未启用）、`ready`（已就绪）、`indexing`（建索引中，结果可能不完整）或 `unavailable`（暂时不可用）。旧服务可能省略这些字段。原文、规则每页各最多 50 条。如果 `more` 为 `true`，请保持查询词和模式不变，从默认偏移量 0 起，每次将 `--offset` 增加 50。
 
-仅 `active` 已生效，`pending` 仍待确认。`history` 按完整规则标题查询，也会列出已替代、已驳回版本。原文附有记录链接。终端会转义控制符，逐字处理请读取 JSON 的 `text`。
+仅 `active` 已生效，`pending` 仍待确认。`history` 按完整规则标题查询，也会列出已替代、已驳回版本。原文附有记录链接。终端会转义控制符，逐字处理请读取 JSON 的 `text`。`ask` 引用节选时，JSON 仍保留完整原文。`excerpt_start` 和 `excerpt_end` 按 Unicode 码点从 0 计数，含起点、不含终点。
 
 追加需要项目写入权限及允许追加的令牌。多行或敏感内容用标准输入，可保留文件末尾的换行。
 

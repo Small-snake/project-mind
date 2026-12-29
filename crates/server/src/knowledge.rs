@@ -108,9 +108,18 @@ pub async fn propose(
     Ok(Json(row))
 }
 #[derive(Deserialize)]
-pub struct Decision {
-    action: String,
-    title: Option<String>,
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum Decision {
+    Approve {
+        // Explicit null means the reviewer saw no active version. A missing
+        // field must not let an outdated client approve a stale comparison.
+        #[serde(deserialize_with = "Option::deserialize")]
+        expected_active_id: Option<Uuid>,
+    },
+    Split {
+        title: String,
+    },
+    Reject,
 }
 pub async fn decide(
     State(pool): State<PgPool>,
@@ -127,31 +136,59 @@ pub async fn decide(
     .bind(id)
     .fetch_one(&mut *s.tx)
     .await?;
-    let mut target = title.as_str();
-    let state = match d.action.as_str() {
-        "approve" => {
-            sqlx::query("UPDATE versions SET state='superseded' WHERE project_id=$1 AND title=$2 AND state='active'")
-                .bind(pid).bind(&title).execute(&mut *s.tx).await?;
-            "active"
+    let (action, target) = match &d {
+        Decision::Approve { expected_active_id } => {
+            // exclusive() serializes publication and review in this project.
+            let active: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM versions WHERE project_id=$1 AND title=$2 AND state='active' FOR UPDATE",
+            ).bind(pid).bind(&title).fetch_optional(&mut *s.tx).await?;
+            if active != *expected_active_id {
+                return Err(Error(
+                    StatusCode::CONFLICT,
+                    "生效版本已变化，请重新核对后再批准",
+                ));
+            }
+            if let Some(previous) = active {
+                sqlx::query("UPDATE versions SET state='superseded' WHERE project_id=$1 AND id=$2")
+                    .bind(pid)
+                    .bind(previous)
+                    .execute(&mut *s.tx)
+                    .await?;
+            }
+            ("approve", title.as_str())
         }
-        "split" => {
-            target = label(d.title.as_deref().unwrap_or(""))?;
+        Decision::Split { title: new_title } => {
+            let target = label(new_title)?;
             if target == title {
                 return Err(bad("请指定不同的规则名称"));
             }
-            "active"
+            ("split", target)
         }
-        "reject" => "rejected",
-        _ => return Err(bad("无效的审核操作")),
+        Decision::Reject => ("reject", title.as_str()),
     };
-    sqlx::query("UPDATE versions SET state=$3,title=$4 WHERE project_id=$1 AND id=$2")
-        .bind(pid)
-        .bind(id)
-        .bind(state)
-        .bind(target)
-        .execute(&mut *s.tx)
-        .await?;
-    s.audit(json!({"version":id,"decision":d.action,"from":title,"target":target}))
+    // PostgreSQL UPDATE OF title fires even if assigned the old value. Only
+    // a split changes the indexed text and needs to enqueue a new embedding.
+    if target != title {
+        sqlx::query("UPDATE versions SET state='active',title=$3 WHERE project_id=$1 AND id=$2")
+            .bind(pid)
+            .bind(id)
+            .bind(target)
+            .execute(&mut *s.tx)
+            .await?;
+    } else {
+        let state = if matches!(d, Decision::Reject) {
+            "rejected"
+        } else {
+            "active"
+        };
+        sqlx::query("UPDATE versions SET state=$3 WHERE project_id=$1 AND id=$2")
+            .bind(pid)
+            .bind(id)
+            .bind(state)
+            .execute(&mut *s.tx)
+            .await?;
+    }
+    s.audit(json!({"version":id,"decision":action,"from":title,"target":target}))
         .await?;
     s.tx.commit().await?;
     Ok(Json(json!({})))

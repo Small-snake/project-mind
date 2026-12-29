@@ -1,5 +1,7 @@
 -- Exact cosine within the authorized project and model. Take the best chunk
 -- per document, then let evidence retrieve its active / proposed rules.
+-- $9 is internal Q&A mode. Filter before either row_number() so proposals
+-- cannot push current rules off the page. Keep linked records as rule hits.
 WITH similarities AS MATERIALIZED (
   SELECT s.kind,s.item_id AS id,
          max(CASE WHEN vector_dims(chunk)=vector_dims($3::text::vector)
@@ -17,10 +19,11 @@ WITH similarities AS MATERIALIZED (
   SELECT c.kind,c.id,row_number() OVER (PARTITION BY c.kind ORDER BY max(c.score) DESC,c.id) AS pos
   FROM candidates c
   WHERE c.score >= $4 AND (
-      (c.kind='record' AND NOT $5)
+      (c.kind='record' AND NOT $5 AND (NOT $9 OR NOT EXISTS (
+          SELECT FROM evidence e WHERE e.project_id=$1 AND e.record_id=c.id)))
       OR (c.kind='version' AND EXISTS (
         SELECT FROM versions v WHERE v.project_id=$1 AND v.id=c.id
-        AND v.state IN ('active','pending') AND (NOT $5 OR v.state='pending')
+        AND v.state IN ('active','pending') AND (NOT $5 OR v.state='pending') AND (NOT $9 OR v.state='active')
       )))
   GROUP BY c.kind,c.id
 ), literal_records AS MATERIALIZED (
@@ -28,11 +31,12 @@ WITH similarities AS MATERIALIZED (
   WHERE $6 AND project_id=$1 AND lower(text) LIKE lower($7) ESCAPE '!'
 ), literal AS (
   SELECT 'record' AS kind,id,row_number() OVER (ORDER BY created_at DESC,id) AS pos
-  FROM literal_records WHERE NOT $5
+  FROM literal_records r WHERE NOT $5 AND (NOT $9 OR NOT EXISTS (
+      SELECT FROM evidence e WHERE e.project_id=$1 AND e.record_id=r.id))
   UNION ALL
   SELECT 'version',v.id,row_number() OVER (ORDER BY v.created_at DESC,v.id)
   FROM versions v WHERE $6 AND v.project_id=$1
-    AND v.state IN ('active','pending') AND (NOT $5 OR v.state='pending')
+    AND v.state IN ('active','pending') AND (NOT $5 OR v.state='pending') AND (NOT $9 OR v.state='active')
     AND (lower(v.title) LIKE lower($7) ESCAPE '!' OR lower(v.body) LIKE lower($7) ESCAPE '!'
       OR EXISTS(SELECT FROM evidence e JOIN literal_records r ON r.id=e.record_id
                 WHERE e.project_id=$1 AND e.version_id=v.id))

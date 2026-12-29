@@ -199,6 +199,54 @@ fn cited(completion: Completion, records: &[Value]) -> Result<Value, Error> {
     Ok(json!({"answer":completion.answer,"evidence":evidence}))
 }
 
+// Only send a relevant verbatim window when the whole original will not fit.
+// Offsets refer to Unicode scalar values in the immutable record. The model
+// never supplies either the offsets or the quote shown to the user.
+fn material(
+    original: &Value,
+    rule: Value,
+    n: usize,
+    question: &str,
+    best_chunk: Option<i64>,
+    budget: usize,
+) -> Option<(Value, Value, usize)> {
+    let text = original["text"].as_str()?;
+    let mut entry = json!({"n":n,"rule":rule,"text":text});
+    let size = entry.to_string().chars().count();
+    if size <= budget {
+        return Some((entry, original.clone(), size));
+    }
+    let chars: Vec<_> = text.chars().collect();
+    let center = text
+        .find(question)
+        .or_else(|| {
+            text.to_ascii_lowercase()
+                .find(&question.to_ascii_lowercase())
+        })
+        .map(|pos| text[..pos].chars().count() + question.chars().count() / 2)
+        .or_else(|| {
+            let range = embedding::chunk_ranges(&chars).nth(usize::try_from(best_chunk?).ok()?)?;
+            Some((range.start + range.end) / 2)
+        })
+        .unwrap_or_else(|| chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0));
+    let mut width = chars.len().min(3000);
+    while width >= question.chars().count().max(64) {
+        let start = center.saturating_sub(width / 2).min(chars.len() - width);
+        let end = start + width;
+        entry["text"] = Value::String(chars[start..end].iter().collect());
+        entry["excerpt"] = Value::Bool(true);
+        let size = entry.to_string().chars().count();
+        if size <= budget {
+            let mut record = original.clone();
+            record["excerpt_start"] = json!(start);
+            record["excerpt_end"] = json!(end);
+            return Some((entry, record, size));
+        }
+        width /= 2;
+    }
+    None
+}
+
 pub async fn ask(
     State(pool): State<PgPool>,
     Extension(provider): Extension<Provider>,
@@ -216,8 +264,12 @@ pub async fn ask(
         .get(pid)
         .ok_or(Error(StatusCode::FORBIDDEN, "本项目未启用 AI 问答"))?;
     auth.tx.rollback().await?;
-    let (notes, versions) =
-        search::for_question(&pool, model, &h, pid, question.to_owned()).await?;
+    let search::Matches {
+        records: notes,
+        versions,
+        best_chunks,
+        ..
+    } = search::for_question(&pool, model, &h, pid, question.to_owned()).await?;
     let mut scope = projects::scope(&pool, &h, pid).await?;
     // Avoid presenting pending, rejected or superseded evidence as a standalone note.
     let ids: Vec<Uuid> = notes
@@ -240,12 +292,13 @@ pub async fn ask(
         if materials.len() >= 8 {
             return;
         }
-        let entry = json!({"n":materials.len()+1,"rule":rule,"text":r["text"]});
-        let size = entry.to_string().chars().count();
-        if size <= budget {
+        let chunk = r["id"].as_str().and_then(|id| best_chunks.get(id)).copied();
+        if let Some((entry, record, size)) =
+            material(r, rule, materials.len() + 1, question, chunk, budget)
+        {
             budget -= size;
             materials.push(entry);
-            records.push(r.clone());
+            records.push(record);
         }
     };
     for v in versions.iter().filter(|v| v["state"] == "active") {

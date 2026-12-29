@@ -187,20 +187,20 @@ fn validate(mut data: Vec<Entry>, n: usize) -> Option<Vec<String>> {
         .collect()
 }
 
+// Chunk indices count only nonblank windows. Share the mapping with the
+// excerpt renderer so leading whitespace never shifts a semantic citation.
+pub fn chunk_ranges(chars: &[char]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    (0..chars.len())
+        .step_by(640)
+        .take_while(|&start| start == 0 || start + 60 < chars.len())
+        .map(|start| start..(start + 700).min(chars.len()))
+        .filter(|range| chars[range.clone()].iter().any(|c| !c.is_whitespace()))
+}
 fn chunks(text: &str) -> Vec<String> {
     let chars: Vec<_> = text.chars().collect();
-    let mut out = Vec::new();
-    for start in (0..chars.len()).step_by(640) {
-        let end = (start + 700).min(chars.len());
-        let chunk: String = chars[start..end].iter().collect();
-        if !chunk.trim().is_empty() {
-            out.push(chunk)
-        }
-        if end == chars.len() {
-            break;
-        }
-    }
-    out
+    chunk_ranges(&chars)
+        .map(|range| chars[range].iter().collect())
+        .collect()
 }
 
 #[cfg(test)]

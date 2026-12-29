@@ -164,6 +164,7 @@ test('待确认按页查询，比较历史和证据后仅批准目标版本', as
   )
   expect(JSON.parse(String(decision?.[1]?.body))).toEqual({
     action: 'approve',
+    expected_active_id: 'v1',
   })
 })
 
@@ -334,4 +335,60 @@ test('获取列表失败时保留原有模型和会话，可以重试', async ()
   await user.click(get)
   await screen.findByRole('option', { name: 'beta' })
   expect(screen.queryByText('模型服务拒绝访问')).toBeNull()
+})
+
+test('审批时生效版本变更，重新加载对比且不自动批准', async () => {
+  const requests = server()
+  const user = userEvent.setup()
+  history.replaceState({}, '', '/#/projects/a/review')
+  render(<App />)
+  await user.click(await screen.findByText('核对变更'))
+  await screen.findByText('7天')
+  requests.mockResolvedValueOnce(
+    new Response(JSON.stringify({ error: '生效版本已变化，请重新核对' }), {
+      status: 409,
+    }),
+  )
+  await user.click(screen.getByText('确认替代当前版本'))
+  await screen.findByText(/生效版本已变化/)
+  await waitFor(() =>
+    expect(
+      requests.mock.calls.filter(([url]) => url.includes('/versions?')),
+    ).toHaveLength(2),
+  )
+  expect(
+    requests.mock.calls.filter(([url]) => url.endsWith('/decision')),
+  ).toHaveLength(1)
+})
+
+test('长原话节选按字符定位并保留完整原文入口', async () => {
+  const requests = server(true, () => ({ chat_enabled: true }))
+  const user = userEvent.setup()
+  history.replaceState({}, '', '/#/projects/a')
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'AI 问答' }))
+  await user.type(screen.getByLabelText('向当前项目提问'), '退款')
+  requests.mockResolvedValueOnce(
+    new Response(
+      JSON.stringify({
+        answer: '请核对',
+        evidence: [
+          {
+            id: 'original',
+            text: '🧾开头退款七天。结尾',
+            author: 'PM',
+            source: '评审',
+            created_at: '2026-12-02T00:00:00Z',
+            excerpt_start: 3,
+            excerpt_end: 8,
+          },
+        ],
+      }),
+    ),
+  )
+  await user.click(screen.getByRole('button', { name: '提问' }))
+  await screen.findByText('退款七天。')
+  expect(screen.getAllByText('查看原文').at(-1)?.getAttribute('href')).toBe(
+    '#/projects/a/records/original',
+  )
 })

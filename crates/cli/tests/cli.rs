@@ -419,3 +419,101 @@ fn ask_returns_only_answers_with_original_sources() {
             .success()
     );
 }
+
+#[test]
+fn manual_status_matches_request_binding_and_rejects_incomplete_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = "https://kb.example.com";
+    bind(&dir, server);
+    let out = cli(&dir, server)
+        .env("XDG_CONFIG_HOME", dir.path())
+        .arg("status")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let status = String::from_utf8(out.stdout).unwrap();
+    assert!(status.contains(PID) && status.contains(server) && !status.contains("secret"));
+    for missing in ["PMIND_TOKEN", "PMIND_SERVER"] {
+        let out = cli(&dir, server)
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env_remove(missing)
+            .arg("status")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn conflicting_device_and_environment_block_status_and_all_requests() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let meta = root.metadata().unwrap();
+    let server = "http://127.0.0.1:1";
+    bind(&dir, server);
+    let config = root.join("projectmind");
+    fs::create_dir(&config).unwrap();
+    fs::write(
+        config.join("device.json"),
+        json!({
+            "server":server,"user":"tester","workspaces":[{
+                "name":"商城","root":root,"project":RID,"credential":RID,
+                "identity":[meta.dev(),meta.ino()],"write":false
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for args in [
+        &["status"][..],
+        &["add", RAW],
+        &["search", "test"],
+        &["mcp"],
+    ] {
+        let out = cli(&dir, server)
+            .env("XDG_CONFIG_HOME", &root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("冲突"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn answer_excerpt_preserves_unicode_offsets_and_full_json_source() {
+    let mut original = record();
+    original["text"] = json!("🧾开头退款七天。结尾");
+    original["excerpt_start"] = json!(3);
+    original["excerpt_end"] = json!(8);
+    for mode in [false, true] {
+        let (dir, server, h) = fixture("200 OK", json!({"answer":"请核对","evidence":[original]}));
+        let mut command = cli(&dir, &server);
+        command.args(["ask", "退款"]);
+        if mode {
+            command.arg("--json");
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success());
+        h.join().unwrap();
+        if mode {
+            let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(result["evidence"][0]["text"], original["text"]);
+            assert_eq!(result["evidence"][0]["excerpt_start"], 3);
+            assert_eq!(result["evidence"][0]["excerpt_end"], 8);
+        } else {
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(
+                text.contains("原文节选")
+                    && text.contains("退款七天。")
+                    && !text.contains("开头")
+                    && text.contains(RID)
+            );
+        }
+    }
+}

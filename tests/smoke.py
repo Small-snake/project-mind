@@ -132,8 +132,8 @@ class ProjectMindSmoke(unittest.TestCase):
         self.assertEqual(api(shop + "/search?offset=2", admin)["records"], [])
 
         decide = shop + "/versions/" + pending["id"] + "/decision"
-        api(decide, writer, {"action": "approve"}, denied=True)
-        api(decide, admin, {"action": "approve"})
+        api(decide, writer, {"action": "approve", "expected_active_id": old["id"]}, denied=True)
+        api(decide, admin, {"action": "approve", "expected_active_id": old["id"]})
         active = dict(pending, state="active")
         previous = dict(old, state="superseded")
         self.assertCountEqual(api(shop + search, lookup)["versions"], [scope, active])

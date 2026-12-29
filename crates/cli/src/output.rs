@@ -11,6 +11,10 @@ pub struct Record {
     author: String,
     created_at: String,
     source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    excerpt_start: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    excerpt_end: Option<usize>,
     #[serde(skip_deserializing)]
     url: String,
 }
@@ -129,6 +133,17 @@ impl Reply {
 
 impl Display for Record {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if let (Some(start), Some(end)) = (self.excerpt_start, self.excerpt_end)
+            && start < end
+            && end <= self.text.chars().count()
+        {
+            let quote: String = self.text.chars().skip(start).take(end - start).collect();
+            return writeln!(
+                f,
+                "[原文节选 {}] {} · {} · {}\n{}\n{}\n",
+                self.id, self.author, self.created_at, self.source, quote, self.url
+            );
+        }
         writeln!(
             f,
             "[原文 {}] {} · {} · {}\n{}\n{}\n",

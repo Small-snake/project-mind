@@ -118,6 +118,37 @@ fn origin(server: &str) -> Result<String> {
 }
 
 impl Binding {
+    fn manual() -> Result<(Self, String)> {
+        let directory = fs::symlink_metadata(".projectmind")
+            .context("Run pmind init in this directory first")?;
+        let file = fs::symlink_metadata(CONFIG).context("Missing .projectmind/config.toml")?;
+        ensure!(
+            directory.is_dir() && file.is_file(),
+            "Expected regular binding files. Refusing a symlink"
+        );
+        let config = fs::read_to_string(CONFIG)?;
+        let binding: Binding = toml::from_str(&config)
+            .map_err(|_| anyhow::anyhow!("Invalid .projectmind/config.toml"))?;
+        // Construct the destination from the trusted environment, never from the repository.
+        let trusted = origin(
+            &env::var("PMIND_SERVER").context("Set PMIND_SERVER to the trusted server origin")?,
+        )?;
+        ensure!(
+            origin(&binding.server)? == trusted,
+            "Repository server does not match PMIND_SERVER"
+        );
+        let token =
+            env::var("PMIND_TOKEN").context("Set PMIND_TOKEN to a single-project agent token")?;
+        ensure!(!token.trim().is_empty(), "Empty PMIND_TOKEN");
+        Ok((
+            Self {
+                server: trusted,
+                project: binding.project,
+            },
+            token,
+        ))
+    }
+
     fn init(server: String, project: Uuid) -> Result<()> {
         let binding = Self {
             server: origin(&server)?,
@@ -145,31 +176,7 @@ struct Api {
 
 impl Api {
     fn load(write: bool) -> Result<Self> {
-        if env::var_os("PMIND_TOKEN").is_none() && env::var_os("PMIND_SERVER").is_none() {
-            return device::bound(write)?.context("请在业务仓库运行 pmind init");
-        }
-
-        let directory = fs::symlink_metadata(".projectmind")
-            .context("Run pmind init in this directory first")?;
-        let file = fs::symlink_metadata(CONFIG).context("Missing .projectmind/config.toml")?;
-        ensure!(
-            directory.is_dir() && file.is_file(),
-            "Expected regular binding files. Refusing a symlink"
-        );
-        let config = fs::read_to_string(CONFIG)?;
-        let binding: Binding = toml::from_str(&config)
-            .map_err(|_| anyhow::anyhow!("Invalid .projectmind/config.toml"))?;
-        // Construct the destination from the trusted environment, never from the repository.
-        let trusted = origin(
-            &env::var("PMIND_SERVER").context("Set PMIND_SERVER to the trusted server origin")?,
-        )?;
-        ensure!(
-            origin(&binding.server)? == trusted,
-            "Repository server does not match PMIND_SERVER"
-        );
-        let token =
-            env::var("PMIND_TOKEN").context("Set PMIND_TOKEN to a single-project agent token")?;
-        Self::new(trusted, binding.project, token)
+        device::resolve()?.api(write)
     }
     fn new(trusted: String, project: Uuid, token: String) -> Result<Self> {
         ensure!(!token.trim().is_empty(), "Empty PMIND_TOKEN");
@@ -263,7 +270,10 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Login { server } => device::login(server).await,
         Command::Logout => device::logout().await,
-        Command::Status => device::status(),
+        Command::Status => {
+            device::resolve()?.status();
+            Ok(())
+        }
         Command::Init {
             server: Some(server),
             project: Some(project),

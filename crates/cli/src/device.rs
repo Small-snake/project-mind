@@ -15,8 +15,8 @@ struct Device {
     #[serde(default)]
     workspaces: Vec<Workspace>,
 }
-#[derive(Serialize, Deserialize)]
-struct Workspace {
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Workspace {
     root: PathBuf,
     project: Uuid,
     name: String,
@@ -200,6 +200,10 @@ pub async fn logout() -> Result<()> {
 }
 
 pub async fn init(server: Option<String>, write: bool) -> Result<()> {
+    ensure!(
+        !manual_env(),
+        "请先清除 PMIND_SERVER 和 PMIND_TOKEN，再使用交互绑定"
+    );
     let root = env::current_dir()?.canonicalize()?;
     let http = client()?;
     let mut d = Device::load()?;
@@ -287,30 +291,78 @@ pub async fn init(server: Option<String>, write: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn status() -> Result<()> {
-    let d = Device::load()?;
-    let w = d
-        .find(&env::current_dir()?)?
-        .context("未绑定，请在业务仓库运行 pmind init")?;
-    println!(
-        "{} · {} · {} · {}",
-        d.server,
-        d.user,
-        w.name,
-        if w.write { "允许追加" } else { "只读" }
-    );
-    Ok(())
+// Status, CLI requests and MCP must choose exactly the same target before
+// opening the credential store or sending a request.
+pub enum Target {
+    Manual(Binding, String),
+    Managed {
+        server: String,
+        user: String,
+        workspace: Workspace,
+    },
 }
-pub fn bound(write: bool) -> Result<Option<Api>> {
+
+fn manual_env() -> bool {
+    env::var_os("PMIND_TOKEN").is_some() || env::var_os("PMIND_SERVER").is_some()
+}
+
+pub fn resolve() -> Result<Target> {
     let d = Device::load()?;
-    let Some(w) = d.find(&env::current_dir()?)? else {
-        return Ok(None);
-    };
-    ensure!(
-        !write || w.write,
-        "当前绑定只读。需要追加原话时，请运行 pmind init --allow-add"
-    );
-    Api::new(origin(&d.server)?, w.project, vault::read(w.credential)?).map(Some)
+    let workspace = d.find(&env::current_dir()?)?;
+    if manual_env() {
+        ensure!(
+            workspace.is_none(),
+            "本机项目绑定与手动环境变量冲突。请清除 PMIND_SERVER 和 PMIND_TOKEN，或在未绑定的目录使用手动模式。"
+        );
+        let (binding, token) = Binding::manual()?;
+        return Ok(Target::Manual(binding, token));
+    }
+    let workspace = workspace
+        .context("未绑定，请在业务仓库运行 pmind init")?
+        .clone();
+    Ok(Target::Managed {
+        server: origin(&d.server)?,
+        user: d.user,
+        workspace,
+    })
+}
+
+impl Target {
+    pub fn status(&self) {
+        match self {
+            Self::Manual(b, _) => {
+                println!("手动 · {} · {} · 权限由项目令牌决定", b.server, b.project)
+            }
+            Self::Managed {
+                server,
+                user,
+                workspace: w,
+            } => println!(
+                "本机 · {} · {} · {} · {} · {}",
+                server,
+                user,
+                w.name,
+                w.project,
+                if w.write { "允许追加" } else { "只读" }
+            ),
+        }
+    }
+    pub fn api(self, write: bool) -> Result<Api> {
+        match self {
+            Self::Manual(b, token) => Api::new(b.server, b.project, token),
+            Self::Managed {
+                server,
+                workspace: w,
+                ..
+            } => {
+                ensure!(
+                    !write || w.write,
+                    "当前绑定只读。需要追加原话时，请运行 pmind init --allow-add"
+                );
+                Api::new(server, w.project, vault::read(w.credential)?)
+            }
+        }
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]

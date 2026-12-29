@@ -20,6 +20,8 @@ export interface User {
 export interface Source {
   id: string
   text: string
+  excerpt_start?: number
+  excerpt_end?: number
   source: string
   author: string
   created_at: string
@@ -44,6 +46,14 @@ export interface Results {
 }
 export function projectPath(id: string) {
   return '/projects/' + encodeURIComponent(id)
+}
+
+export class ApiError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
 }
 
 export async function api<T>(
@@ -74,7 +84,10 @@ export async function api<T>(
       res.status === 401
     )
       window.dispatchEvent(new Event('expired'))
-    throw new Error(data?.error || '请求失败（' + res.status + '）')
+    throw new ApiError(
+      data?.error || '请求失败（' + res.status + '）',
+      res.status,
+    )
   }
   if (data === null) throw new Error('服务返回异常，请检查部署。')
   return data

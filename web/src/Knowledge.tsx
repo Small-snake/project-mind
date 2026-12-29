@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import {
   api,
+  ApiError,
   projectPath,
   useAction,
   useGet,
@@ -39,6 +40,12 @@ function meta(item: Version | Source) {
 
 function Evidence({ record, base }: { record: Source; base: string }) {
   const href = '#' + base + '/records/' + record.id
+  const excerpt =
+    record.excerpt_start !== undefined && record.excerpt_end !== undefined
+      ? Array.from(record.text)
+          .slice(record.excerpt_start, record.excerpt_end)
+          .join('')
+      : undefined
   return (
     <blockquote>
       <div className="row">
@@ -46,7 +53,8 @@ function Evidence({ record, base }: { record: Source; base: string }) {
         <strong>{record.source}</strong>
         {meta(record)}
       </div>
-      <div className="text">{record.text}</div>
+      {excerpt && <small>原文节选 · 可打开原文查看完整上下文</small>}
+      <div className="text">{excerpt ?? record.text}</div>
       <div className="row">
         <a href={href} className="link">
           查看原文
@@ -448,8 +456,10 @@ function Timeline({
   maintainer,
   panel,
 }: FormProps & { panel: Extract<Panel, { type: 'history' }> }) {
+  const [revision, reload] = useState(0)
   const { data, error } = useGet<Version[]>(
     base + '/versions?title=' + encodeURIComponent(panel.title),
+    revision,
   )
   const current = data?.find((v) => v.state === 'active')
   const pending = data?.find(
@@ -459,10 +469,22 @@ function Timeline({
   const act = useAction()
   function decide(action: 'approve' | 'reject' | 'split') {
     act.run(async () => {
-      await api(base + '/versions/' + pending!.id + '/decision', {
-        action,
-        title: action === 'split' ? split.trim() : undefined,
-      })
+      try {
+        await api(base + '/versions/' + pending!.id + '/decision', {
+          action,
+          expected_active_id:
+            action === 'approve' ? (current?.id ?? null) : undefined,
+          title: action === 'split' ? split.trim() : undefined,
+        })
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 404 || (err.status === 409 && action === 'approve'))
+        ) {
+          reload((n) => n + 1)
+        }
+        throw err
+      }
       done(
         {
           approve: '规则已生效',
